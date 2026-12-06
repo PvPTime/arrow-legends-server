@@ -1,0 +1,40 @@
+import json,secrets
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+app=FastAPI()
+rooms={}
+@app.get('/')
+def health(): return {'status':'Arrow Legends V84 ready'}
+@app.websocket('/ws')
+async def socket(ws:WebSocket):
+    await ws.accept(); room=None; role=None; code=None
+    try:
+        while True:
+            raw=await ws.receive_text()
+            if len(raw)>2000000: await ws.close(1009); break
+            try: m=json.loads(raw); t=m.get('type')
+            except (ValueError,AttributeError): continue
+            if room is None:
+                if t=='create' and len(rooms)<1000:
+                    code=str(secrets.randbelow(900000)+100000)
+                    while code in rooms: code=str(secrets.randbelow(900000)+100000)
+                    room={'host':ws,'guest':None,'phase':'waiting'};rooms[code]=room;role='host';await ws.send_json({'type':'room','code':code})
+                elif t=='join' and isinstance(m.get('code'),str) and m['code'] in rooms and rooms[m['code']]['guest'] is None and rooms[m['code']]['phase']=='waiting':
+                    code=m['code'];room=rooms[code];room['guest']=ws;role='guest';room['phase']='paired';await ws.send_json({'type':'room','code':code});await room['host'].send_json({'type':'paired'});await ws.send_json({'type':'paired'})
+                else: await ws.send_json({'type':'error','message':'Room unavailable. Go Back and try again.'})
+                continue
+            other=room['guest' if role=='host' else 'host']
+            if other is None: continue
+            phase=room['phase']
+            if t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000: room['phase']='preparing';await other.send_json(m)
+            elif t=='prepared' and role=='guest' and phase=='preparing': room['phase']='prepared';await other.send_json(m)
+            elif t=='go' and role=='host' and phase=='prepared': room['phase']='playing';await other.send_json(m)
+            elif t=='progress' and phase=='playing': await other.send_json(m)
+            elif t=='finish' and phase=='playing' and isinstance(m.get('success'),bool):
+                room['phase']='finished';winner=role if m['success'] else ('guest' if role=='host' else 'host');result={'type':'result','winner':winner};await ws.send_json(result);await other.send_json(result)
+    except (WebSocketDisconnect,RuntimeError): pass
+    finally:
+        if room is not None:
+            rooms.pop(code,None);room['phase']='closed';other=room['guest' if role=='host' else 'host']
+            if other:
+                try: await other.send_json({'type':'left'});await other.close()
+                except Exception: pass
