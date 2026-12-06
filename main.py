@@ -3,7 +3,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 app=FastAPI()
 rooms={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V84 ready'}
+def health(): return {'status':'Arrow Legends V85 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -30,7 +30,13 @@ async def socket(ws:WebSocket):
             elif t=='go' and role=='host' and phase=='prepared': room['phase']='playing';await other.send_json(m)
             elif t=='progress' and phase=='playing': await other.send_json(m)
             elif t=='finish' and phase=='playing' and isinstance(m.get('success'),bool):
-                room['phase']='finished';winner=role if m['success'] else ('guest' if role=='host' else 'host');result={'type':'result','winner':winner};await ws.send_json(result);await other.send_json(result)
+                room['phase']='finished';room['replay']=set();winner=role if m['success'] else ('guest' if role=='host' else 'host');result={'type':'result','winner':winner};await ws.send_json(result);await other.send_json(result)
+            elif t=='replay' and phase=='finished':
+                room['replay'].add(role)
+                if len(room['replay'])==2:
+                    room['phase']='playing';room['replay'].clear()
+                    await room['host'].send_json({'type':'replay_go'});await room['guest'].send_json({'type':'replay_go'})
+                else: await ws.send_json({'type':'replay_wait'})
     except (WebSocketDisconnect,RuntimeError): pass
     finally:
         if room is not None:
