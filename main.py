@@ -3,7 +3,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 app=FastAPI()
 rooms={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V85 ready'}
+def health(): return {'status':'Arrow Legends V105 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -35,7 +35,8 @@ async def socket(ws:WebSocket):
                 room['replay'].add(role)
                 if len(room['replay'])==2:
                     room['phase']='playing';room['replay'].clear()
-                    await room['host'].send_json({'type':'replay_go'});await room['guest'].send_json({'type':'replay_go'})
+                    event={'type':'replay_go','seed':secrets.randbits(32)}
+                    await room['host'].send_json(event);await room['guest'].send_json(event)
                 else: await ws.send_json({'type':'replay_wait'})
     except (WebSocketDisconnect,RuntimeError): pass
     finally:
