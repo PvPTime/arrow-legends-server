@@ -1,9 +1,13 @@
+import asyncio
+from starlette.concurrency import run_in_threadpool
 import json,secrets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 app=FastAPI()
 rooms={}
+queue={}
+assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V122 ready'}
+def health(): return {'status':'Arrow Legends V123 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -13,7 +17,28 @@ async def socket(ws:WebSocket):
             if len(raw)>2000000: await ws.close(1009); break
             try: m=json.loads(raw); t=m.get('type')
             except (ValueError,AttributeError): continue
+            if room is None and ws in assignments:
+                code,room,role=assignments[ws]
             if room is None:
+                if t=='find':
+                    if ws in queue: continue
+                    player=await run_in_threadpool(lookup_player,m.get('token'))
+                    hero=m.get('hero')
+                    if not player or type(hero) is not int or not 0<=hero<10:
+                        await ws.send_json({'type':'error','message':'Guest account required'});continue
+                    if any(v[0]==player for v in queue.values()) or any(player in r.get('players',[]) for r in rooms.values()):
+                        await ws.send_json({'type':'error','message':'Account already searching or playing'});continue
+                    if not queue:
+                        queue[ws]=(player,hero);await ws.send_json({'type':'searching'});continue
+                    peer=next(iter(queue));pid,ph=queue.pop(peer)
+                    code=str(secrets.randbelow(900000)+100000)
+                    while code in rooms: code=str(secrets.randbelow(900000)+100000)
+                    room={'host':peer,'guest':ws,'phase':'accepting','accept':set(),'players':[pid,player],'auto':True};rooms[code]=room;role='guest'
+                    assignments[peer]=(code,room,'host');assignments[ws]=(code,room,'guest')
+                    room['timeout']=asyncio.create_task(accept_timeout(code,room))
+                    await peer.send_json({'type':'found','host':True,'opponent':player,'hero':hero})
+                    await ws.send_json({'type':'found','host':False,'opponent':pid,'hero':ph});continue
+                if ws in queue: continue
                 if t=='create' and len(rooms)<1000:
                     code=str(secrets.randbelow(900000)+100000)
                     while code in rooms: code=str(secrets.randbelow(900000)+100000)
@@ -25,7 +50,12 @@ async def socket(ws:WebSocket):
             other=room['guest' if role=='host' else 'host']
             if other is None: continue
             phase=room['phase']
-            if t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000: room['phase']='preparing';await other.send_json(m)
+            if t=='accept' and phase=='accepting':
+                room['accept'].add(role)
+                if len(room['accept'])==2:
+                    room['phase']='paired';room['timeout'].cancel()
+                    await room['host'].send_json({'type':'auto_start','level':25});await room['guest'].send_json({'type':'auto_start','level':25})
+            elif t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000 and (not room.get('auto') or m['level']==25): room['phase']='preparing';await other.send_json(m)
             elif t=='prepared' and role=='guest' and phase=='preparing': room['phase']='prepared';await other.send_json(m)
             elif t=='go' and role=='host' and phase=='prepared': room['phase']='playing';await other.send_json(m)
             elif t=='progress' and phase=='playing': await other.send_json(m)
@@ -40,9 +70,14 @@ async def socket(ws:WebSocket):
                 else: await ws.send_json({'type':'replay_wait'})
     except (WebSocketDisconnect,RuntimeError): pass
     finally:
+        queue.pop(ws,None)
+        assigned=assignments.pop(ws,None)
+        if room is None and assigned: code,room,role=assigned
         if room is not None:
+            if room.get('timeout'): room['timeout'].cancel()
             rooms.pop(code,None);room['phase']='closed';other=room['guest' if role=='host' else 'host']
             if other:
+                assignments.pop(other,None)
                 try: await other.send_json({'type':'left'});await other.close()
                 except Exception: pass
 
@@ -53,7 +88,7 @@ import psycopg
 from fastapi import HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-app.add_middleware(CORSMiddleware, allow_origins=['https://spring-queen-3987.kgilaitis.workers.dev'], allow_methods=['POST'], allow_headers=['Content-Type'])
+app.add_middleware(CORSMiddleware, allow_origins=['https://spring-queen-3987.kgilaitis.workers.dev'], allow_methods=['POST','GET'], allow_headers=['Content-Type'])
 class GuestRequest(BaseModel):
     token: str
 @app.post('/account/guest')
@@ -68,6 +103,59 @@ def guest_account(body: GuestRequest):
             with conn.cursor() as cur:
                 cur.execute('CREATE TABLE IF NOT EXISTS arrow_guest_accounts (player_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, credential_hash TEXT UNIQUE NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())')
                 cur.execute('INSERT INTO arrow_guest_accounts (credential_hash) VALUES (%s) ON CONFLICT (credential_hash) DO UPDATE SET credential_hash=EXCLUDED.credential_hash RETURNING player_id',(digest,))
-                return {'player_id':str(cur.fetchone()[0])}
+                player=cur.fetchone()[0]
+                cur.execute('ALTER TABLE arrow_guest_accounts ADD COLUMN IF NOT EXISTS google_sub TEXT UNIQUE')
+                cur.execute('SELECT google_sub IS NOT NULL FROM arrow_guest_accounts WHERE player_id=%s',(player,))
+                return {'player_id':str(player),'linked':cur.fetchone()[0]}
     except psycopg.Error:
         raise HTTPException(503,'Account database unavailable')
+
+async def accept_timeout(code,room):
+    await asyncio.sleep(20)
+    if room['phase']=='accepting':
+        room['phase']='expired'
+        for peer in (room['host'],room['guest']):
+            try: await peer.send_json({'type':'error','message':'Acceptance expired'});await peer.close()
+            except Exception: pass
+
+def lookup_player(token):
+    if not isinstance(token,str) or not re.fullmatch(r'[0-9a-f]{64}',token): return None
+    try:
+        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as conn:
+            row=conn.execute('SELECT player_id FROM arrow_guest_accounts WHERE credential_hash=%s',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+            return str(row[0]) if row else None
+    except Exception: return None
+
+@app.get('/account/config')
+def config(): return {'google_client_id':os.getenv('GOOGLE_CLIENT_ID','')}
+
+class GoogleRequest(BaseModel):
+    token:str
+    credential:str
+    mode:str='link'
+
+@app.post('/account/google')
+def google_account(body:GoogleRequest):
+    from google.oauth2 import id_token
+    from google.auth.transport import requests
+    client=os.getenv('GOOGLE_CLIENT_ID')
+    if not client: raise HTTPException(503,'Google not configured')
+    try: claims=id_token.verify_oauth2_token(body.credential,requests.Request(),client)
+    except Exception: raise HTTPException(401,'Invalid Google credential')
+    sub=claims['sub']
+    if body.mode not in ('link','signin'): raise HTTPException(400,'Invalid mode')
+    player=lookup_player(body.token)
+    if not player: raise HTTPException(401,'Guest credential required')
+    try:
+        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as conn:
+            conn.execute('ALTER TABLE arrow_guest_accounts ADD COLUMN IF NOT EXISTS google_sub TEXT UNIQUE')
+            if body.mode=='link':
+                row=conn.execute('UPDATE arrow_guest_accounts SET google_sub=%s WHERE player_id=%s AND (google_sub IS NULL OR google_sub=%s) RETURNING player_id',(sub,player,sub)).fetchone()
+                if not row: raise HTTPException(409,'Account already linked to another Google account')
+                return {'player_id':str(row[0]),'linked':True}
+            token=secrets.token_hex(32)
+            row=conn.execute('UPDATE arrow_guest_accounts SET credential_hash=%s WHERE google_sub=%s RETURNING player_id',(hashlib.sha256(token.encode()).hexdigest(),sub)).fetchone()
+            if not row: raise HTTPException(404,'Google account not linked yet')
+            return {'player_id':str(row[0]),'token':token,'linked':True}
+    except psycopg.errors.UniqueViolation: raise HTTPException(409,'Google already linked to another player; use sign in')
+    except psycopg.Error: raise HTTPException(503,'Database unavailable')
