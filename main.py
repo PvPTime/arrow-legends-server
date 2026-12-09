@@ -7,7 +7,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V123 ready'}
+def health(): return {'status':'Arrow Legends V124 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -89,6 +89,16 @@ from fastapi import HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 app.add_middleware(CORSMiddleware, allow_origins=['https://spring-queen-3987.kgilaitis.workers.dev'], allow_methods=['POST','GET'], allow_headers=['Content-Type'])
+def ensure_accounts(conn):
+    # Serialize schema migration and credential registration across workers.
+    conn.execute('SELECT pg_advisory_xact_lock(124122)')
+    conn.execute('CREATE TABLE IF NOT EXISTS arrow_guest_accounts (player_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, credential_hash TEXT UNIQUE NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), google_sub TEXT UNIQUE)')
+    conn.execute('ALTER TABLE arrow_guest_accounts ADD COLUMN IF NOT EXISTS google_sub TEXT UNIQUE')
+    conn.execute('CREATE TABLE IF NOT EXISTS arrow_device_sessions (credential_hash TEXT PRIMARY KEY, player_id BIGINT NOT NULL REFERENCES arrow_guest_accounts(player_id) ON DELETE CASCADE, created_at TIMESTAMPTZ NOT NULL DEFAULT now())')
+
+def find_account(conn,digest):
+    return conn.execute('SELECT a.player_id, a.google_sub IS NOT NULL FROM arrow_guest_accounts a WHERE a.credential_hash=%s OR a.player_id=(SELECT player_id FROM arrow_device_sessions WHERE credential_hash=%s)',(digest,digest)).fetchone()
+
 class GuestRequest(BaseModel):
     token: str
 @app.post('/account/guest')
@@ -100,13 +110,11 @@ def guest_account(body: GuestRequest):
     digest=hashlib.sha256(body.token.encode()).hexdigest()
     try:
         with psycopg.connect(dsn,connect_timeout=10) as conn:
-            with conn.cursor() as cur:
-                cur.execute('CREATE TABLE IF NOT EXISTS arrow_guest_accounts (player_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, credential_hash TEXT UNIQUE NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())')
-                cur.execute('INSERT INTO arrow_guest_accounts (credential_hash) VALUES (%s) ON CONFLICT (credential_hash) DO UPDATE SET credential_hash=EXCLUDED.credential_hash RETURNING player_id',(digest,))
-                player=cur.fetchone()[0]
-                cur.execute('ALTER TABLE arrow_guest_accounts ADD COLUMN IF NOT EXISTS google_sub TEXT UNIQUE')
-                cur.execute('SELECT google_sub IS NOT NULL FROM arrow_guest_accounts WHERE player_id=%s',(player,))
-                return {'player_id':str(player),'linked':cur.fetchone()[0]}
+            ensure_accounts(conn)
+            row=find_account(conn,digest)
+            if not row:
+                row=conn.execute('INSERT INTO arrow_guest_accounts (credential_hash) VALUES (%s) RETURNING player_id, false',(digest,)).fetchone()
+            return {'player_id':str(row[0]),'linked':row[1]}
     except psycopg.Error:
         raise HTTPException(503,'Account database unavailable')
 
@@ -122,7 +130,8 @@ def lookup_player(token):
     if not isinstance(token,str) or not re.fullmatch(r'[0-9a-f]{64}',token): return None
     try:
         with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as conn:
-            row=conn.execute('SELECT player_id FROM arrow_guest_accounts WHERE credential_hash=%s',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+            ensure_accounts(conn)
+            row=find_account(conn,hashlib.sha256(token.encode()).hexdigest())
             return str(row[0]) if row else None
     except Exception: return None
 
@@ -148,14 +157,15 @@ def google_account(body:GoogleRequest):
     if not player: raise HTTPException(401,'Guest credential required')
     try:
         with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as conn:
-            conn.execute('ALTER TABLE arrow_guest_accounts ADD COLUMN IF NOT EXISTS google_sub TEXT UNIQUE')
+            ensure_accounts(conn)
             if body.mode=='link':
                 row=conn.execute('UPDATE arrow_guest_accounts SET google_sub=%s WHERE player_id=%s AND (google_sub IS NULL OR google_sub=%s) RETURNING player_id',(sub,player,sub)).fetchone()
                 if not row: raise HTTPException(409,'Account already linked to another Google account')
                 return {'player_id':str(row[0]),'linked':True}
             token=secrets.token_hex(32)
-            row=conn.execute('UPDATE arrow_guest_accounts SET credential_hash=%s WHERE google_sub=%s RETURNING player_id',(hashlib.sha256(token.encode()).hexdigest(),sub)).fetchone()
+            row=conn.execute('SELECT player_id FROM arrow_guest_accounts WHERE google_sub=%s',(sub,)).fetchone()
             if not row: raise HTTPException(404,'Google account not linked yet')
+            conn.execute('INSERT INTO arrow_device_sessions (credential_hash,player_id) VALUES (%s,%s)',(hashlib.sha256(token.encode()).hexdigest(),row[0]))
             return {'player_id':str(row[0]),'token':token,'linked':True}
     except psycopg.errors.UniqueViolation: raise HTTPException(409,'Google already linked to another player; use sign in')
     except psycopg.Error: raise HTTPException(503,'Database unavailable')
