@@ -3,7 +3,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 app=FastAPI()
 rooms={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V105 ready'}
+def health(): return {'status':'Arrow Legends V122 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -45,3 +45,29 @@ async def socket(ws:WebSocket):
             if other:
                 try: await other.send_json({'type':'left'});await other.close()
                 except Exception: pass
+
+
+# Guest identity: only a hash of the browser credential is stored.
+import os, hashlib, re
+import psycopg
+from fastapi import HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+app.add_middleware(CORSMiddleware, allow_origins=['https://spring-queen-3987.kgilaitis.workers.dev'], allow_methods=['POST'], allow_headers=['Content-Type'])
+class GuestRequest(BaseModel):
+    token: str
+@app.post('/account/guest')
+def guest_account(body: GuestRequest):
+    if not re.fullmatch(r'[0-9a-f]{64}',body.token):
+        raise HTTPException(400,'Invalid credential')
+    dsn=os.environ.get('DATABASE_URL')
+    if not dsn: raise HTTPException(503,'Account database not configured')
+    digest=hashlib.sha256(body.token.encode()).hexdigest()
+    try:
+        with psycopg.connect(dsn,connect_timeout=10) as conn:
+            with conn.cursor() as cur:
+                cur.execute('CREATE TABLE IF NOT EXISTS arrow_guest_accounts (player_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, credential_hash TEXT UNIQUE NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())')
+                cur.execute('INSERT INTO arrow_guest_accounts (credential_hash) VALUES (%s) ON CONFLICT (credential_hash) DO UPDATE SET credential_hash=EXCLUDED.credential_hash RETURNING player_id',(digest,))
+                return {'player_id':str(cur.fetchone()[0])}
+    except psycopg.Error:
+        raise HTTPException(503,'Account database unavailable')
