@@ -7,7 +7,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V143 ready'}
+def health(): return {'status':'Arrow Legends V144 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -26,25 +26,27 @@ async def socket(ws:WebSocket):
                 if t=='find':
                     if ws in queue: continue
                     player=await run_in_threadpool(lookup_player,m.get('token'))
-                    hero=m.get('hero')
+                    hero=m.get('hero'); level=m.get('level',25)
+                    if type(level) is not int or not 1<=level<=5000:
+                        await ws.send_json({'type':'error','message':'Invalid level'});continue
                     if not player or type(hero) is not int or not 0<=hero<10:
                         await ws.send_json({'type':'error','message':'Guest account required'});continue
                     if any(v[0]==player for v in queue.values()) or any(player in r.get('players',[]) for r in rooms.values()):
                         await ws.send_json({'type':'error','message':'Account already searching or playing'});continue
-                    peer=await run_in_threadpool(eligible_peer,player,list(queue.items()))
+                    peer=await run_in_threadpool(eligible_peer,player,[(w,v) for w,v in queue.items() if v[3]==level])
                     if peer is None or peer not in queue:
-                        queue[ws]=(player,hero,False);await ws.send_json({'type':'searching'});continue
-                    pid,ph,pa=queue.pop(peer)
+                        queue[ws]=(player,hero,False,level);await ws.send_json({'type':'searching'});continue
+                    pid,ph,pa,_=queue.pop(peer)
                     code=str(secrets.randbelow(900000)+100000)
                     while code in rooms: code=str(secrets.randbelow(900000)+100000)
-                    room={'host':peer,'guest':ws,'phase':'accepting','accept':set(),'players':[pid,player],'auto':True};rooms[code]=room;role='guest'
+                    room={'host':peer,'guest':ws,'phase':'accepting','accept':set(),'players':[pid,player],'auto':True,'level':level};rooms[code]=room;role='guest'
                     assignments[peer]=(code,room,'host');assignments[ws]=(code,room,'guest')
                     room['timeout']=asyncio.create_task(accept_timeout(code,room))
                     await peer.send_json({'type':'found','host':True,'opponent':player,'hero':hero})
                     await ws.send_json({'type':'found','host':False,'opponent':pid,'hero':ph})
                     if len(room['accept'])==2:
                         room['phase']='paired'
-                        await peer.send_json({'type':'auto_start','level':25});await ws.send_json({'type':'auto_start','level':25})
+                        await peer.send_json({'type':'auto_start','level':room['level']});await ws.send_json({'type':'auto_start','level':room['level']})
                     continue
                 if ws in queue: continue
                 if t=='create' and len(rooms)<1000:
@@ -67,13 +69,20 @@ async def socket(ws:WebSocket):
                     room['phase']='paired'
                     room['timeout'].cancel()
                     room['timeout']=asyncio.create_task(preparation_timeout(room))
-                    await room['host'].send_json({'type':'auto_start','level':25});await room['guest'].send_json({'type':'auto_start','level':25})
-            elif t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000 and (not room.get('auto') or m['level']==25): room['phase']='preparing';room['level']=m['level'];await other.send_json(m)
+                    await room['host'].send_json({'type':'auto_start','level':room['level']});await room['guest'].send_json({'type':'auto_start','level':room['level']})
+            elif t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000 and (not room.get('auto') or m['level']==room['level']): room['phase']='preparing';room['level']=m['level'];await other.send_json(m)
             elif t=='prepared' and role=='guest' and phase=='preparing': room['phase']='prepared';await other.send_json(m)
             elif t=='go' and role=='host' and phase=='prepared':
-                room['phase']='playing';room['started']=time.time();room['progress']={};room['match_id']=secrets.token_hex(16);
+                room['phase']='ready';room['ready']=set()
                 if room.get('timeout'): room['timeout'].cancel()
-                await other.send_json(m)
+                room['timeout']=asyncio.create_task(ready_timeout(room))
+                for peer in (room['host'],room['guest']):
+                    await peer.send_json({'type':'ready_stage','seconds':10})
+            elif t=='battle_ready' and phase=='ready':
+                room['ready'].add(role)
+                for peer in (room['host'],room['guest']):
+                    await peer.send_json({'type':'ready_status','count':len(room['ready'])})
+                if len(room['ready'])==2: await begin_battle(room)
             elif t=='progress' and phase=='playing':
                 room.setdefault('progress',{})[role]={k:m.get(k) for k in ('hero','left','lives')};await other.send_json(m)
             elif t=='finish' and phase=='playing' and isinstance(m.get('success'),bool):
@@ -135,6 +144,17 @@ def guest_account(body: GuestRequest):
             return {'player_id':str(row[0]),'linked':row[1]}
     except psycopg.Error:
         raise HTTPException(503,'Account database unavailable')
+
+async def begin_battle(room):
+    if room['phase']!='ready': return
+    room['phase']='playing';room['started']=time.time();room['progress']={};room['match_id']=secrets.token_hex(16)
+    task=room.get('timeout')
+    if task and task is not asyncio.current_task(): task.cancel()
+    for peer in (room['host'],room['guest']): await peer.send_json({'type':'go'})
+
+async def ready_timeout(room):
+    await asyncio.sleep(10)
+    await begin_battle(room)
 
 async def preparation_timeout(room):
     await asyncio.sleep(30)
