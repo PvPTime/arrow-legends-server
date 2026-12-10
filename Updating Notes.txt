@@ -1,0 +1,86 @@
+next time what do i need to do to update?
+From now on, updating Arrow Legends on Cloudflare will be much easier. You don't need to reinstall Node.js, Wrangler or log in again unless your authorisation expires.
+
+1. Replace the game file
+Whenever I release V106, V107 or another version:
+
+Download the latest Cloudflare ZIP.
+
+Extract the ZIP.
+
+Copy the new index.html into your ArrowLegends folder on your Desktop.
+
+Select Replace the file in the destination.
+
+2. Open Command Prompt
+Copy and paste this command:
+
+cd /d "%USERPROFILE%\Desktop\ArrowLegends"
+
+3. Publish the update
+Copy and paste this command:
+
+wrangler deploy --name spring-queen-3987 --assets . --compatibility-date 2026-12-07
+
+Wait until deployment completes.
+
+4. Refresh your game
+Open Arrow Legends
+
+Check the Updates button to confirm the latest version.
+
+When do you need to update Render and GitHub?
+Game update
+
+Cloudflare
+
+GitHub & Render
+
+New heroes
+
+✅
+
+❌
+
+New abilities
+
+✅
+
+Usually no
+
+New arrow types
+
+✅
+
+Usually no
+
+New levels
+
+✅
+
+Usually no
+
+Graphics and design
+
+✅
+
+❌
+
+Music and sounds
+
+✅
+
+❌
+
+Multiplayer server changes
+
+As required
+
+✅
+
+I'll specify with each new release whether a server update is required.
+
+Your website link will stay the same, and players won't need a new link. Saved progress should also remain intact unless we change the game's storage system.
+
+Once your initial Wrangler deployment is confirmed working, future website updates should take approximately 1–2 minutes.
+

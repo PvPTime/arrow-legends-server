@@ -1,0 +1,8 @@
+https://spring-queen-3987.kgilaitis.workers.dev/?v=106
+
+
+For Arrow Legends multiplayer, we use three main services:
+Service	Purpose
+Cloudflare	Hosts the game website, artwork and gameplay files.
+Render	Hosts the multiplayer server, connecting players in real time.
+GitHub	Stores the multiplayer server's Python source code.
