@@ -7,7 +7,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V144 ready'}
+def health(): return {'status':'Arrow Legends V145 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -26,27 +26,22 @@ async def socket(ws:WebSocket):
                 if t=='find':
                     if ws in queue: continue
                     player=await run_in_threadpool(lookup_player,m.get('token'))
-                    hero=m.get('hero'); level=m.get('level',25)
-                    if type(level) is not int or not 1<=level<=5000:
-                        await ws.send_json({'type':'error','message':'Invalid level'});continue
+                    hero=m.get('hero')
                     if not player or type(hero) is not int or not 0<=hero<10:
                         await ws.send_json({'type':'error','message':'Guest account required'});continue
                     if any(v[0]==player for v in queue.values()) or any(player in r.get('players',[]) for r in rooms.values()):
                         await ws.send_json({'type':'error','message':'Account already searching or playing'});continue
-                    peer=await run_in_threadpool(eligible_peer,player,[(w,v) for w,v in queue.items() if v[3]==level])
+                    peer=await run_in_threadpool(eligible_peer,player,list(queue.items()))
                     if peer is None or peer not in queue:
-                        queue[ws]=(player,hero,False,level);await ws.send_json({'type':'searching'});continue
-                    pid,ph,pa,_=queue.pop(peer)
+                        queue[ws]=(player,hero,False);await ws.send_json({'type':'searching'});continue
+                    pid,ph,pa=queue.pop(peer)
                     code=str(secrets.randbelow(900000)+100000)
                     while code in rooms: code=str(secrets.randbelow(900000)+100000)
-                    room={'host':peer,'guest':ws,'phase':'accepting','accept':set(),'players':[pid,player],'auto':True,'level':level};rooms[code]=room;role='guest'
+                    room={'host':peer,'guest':ws,'phase':'accepting','accept':set(),'players':[pid,player],'auto':True,'level':secrets.randbelow(102)+1,'score':{'host':0,'guest':0},'round':1};rooms[code]=room;role='guest'
                     assignments[peer]=(code,room,'host');assignments[ws]=(code,room,'guest')
                     room['timeout']=asyncio.create_task(accept_timeout(code,room))
                     await peer.send_json({'type':'found','host':True,'opponent':player,'hero':hero})
                     await ws.send_json({'type':'found','host':False,'opponent':pid,'hero':ph})
-                    if len(room['accept'])==2:
-                        room['phase']='paired'
-                        await peer.send_json({'type':'auto_start','level':room['level']});await ws.send_json({'type':'auto_start','level':room['level']})
                     continue
                 if ws in queue: continue
                 if t=='create' and len(rooms)<1000:
@@ -71,25 +66,41 @@ async def socket(ws:WebSocket):
                     room['timeout']=asyncio.create_task(preparation_timeout(room))
                     await room['host'].send_json({'type':'auto_start','level':room['level']});await room['guest'].send_json({'type':'auto_start','level':room['level']})
             elif t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000 and (not room.get('auto') or m['level']==room['level']): room['phase']='preparing';room['level']=m['level'];await other.send_json(m)
-            elif t=='prepared' and role=='guest' and phase=='preparing': room['phase']='prepared';await other.send_json(m)
-            elif t=='go' and role=='host' and phase=='prepared':
-                room['phase']='ready';room['ready']=set()
+            elif t=='prepared' and role=='guest' and phase=='preparing':
+                room['phase']='ready';room['ready']=set();room['deadline']=time.time()+10
                 if room.get('timeout'): room['timeout'].cancel()
                 room['timeout']=asyncio.create_task(ready_timeout(room))
-                for peer in (room['host'],room['guest']):
-                    await peer.send_json({'type':'ready_stage','seconds':10})
-            elif t=='battle_ready' and phase=='ready':
+                await broadcast_ready(room)
+            elif t=='ready' and phase=='ready' and time.time()<room['deadline']:
                 room['ready'].add(role)
-                for peer in (room['host'],room['guest']):
-                    await peer.send_json({'type':'ready_status','count':len(room['ready'])})
-                if len(room['ready'])==2: await begin_battle(room)
+                if len(room['ready'])==2:
+                    room['phase']='playing';room['started']=time.time();room['progress']={}
+                    if room.get('timeout'): room['timeout'].cancel()
+                    room.setdefault('match_id',secrets.token_hex(16))
+                    for peer in (room['host'],room['guest']): await peer.send_json({'type':'go','round':room.get('round',1),'score':room.get('score')})
+                else: await broadcast_ready(room)
             elif t=='progress' and phase=='playing':
                 room.setdefault('progress',{})[role]={k:m.get(k) for k in ('hero','left','lives')};await other.send_json(m)
             elif t=='finish' and phase=='playing' and isinstance(m.get('success'),bool):
-                room['phase']='finished';room['replay']=set();winner=role if m['success'] else ('guest' if role=='host' else 'host');result={'type':'result','winner':winner};await run_in_threadpool(save_match,room,winner);await ws.send_json(result);await other.send_json(result)
+                if room.get('auto') and m.get('round')!=room['round']: continue
+                winner=role if m['success'] else ('guest' if role=='host' else 'host')
+                room['phase']='finished';room['replay']=set()
+                if room.get('auto'):
+                    room['score'][winner]+=1
+                    if room['score'][winner]<2:
+                        room['phase']='paired';room['round']+=1;room['level']=secrets.randbelow(102)+1
+                        room['timeout']=asyncio.create_task(preparation_timeout(room))
+                        event={'type':'next_round','winner':winner,'level':room['level'],'round':room['round'],'score':room['score']}
+                        for peer in (room['host'],room['guest']): await peer.send_json(event)
+                        continue
+                result={'type':'result','winner':winner,'score':room.get('score')};await run_in_threadpool(save_match,room,winner);await ws.send_json(result);await other.send_json(result)
             elif t=='replay' and phase=='finished':
                 room['replay'].add(role)
                 if len(room['replay'])==2:
+                    if room.get('auto'):
+                        room.update(phase='paired',round=1,score={'host':0,'guest':0},level=secrets.randbelow(102)+1,match_id=secrets.token_hex(16));room['timeout']=asyncio.create_task(preparation_timeout(room))
+                        for peer in (room['host'],room['guest']): await peer.send_json({'type':'next_round','level':room['level'],'round':1,'score':room['score']})
+                        continue
                     room['phase']='playing';room['replay'].clear();room['started']=time.time();room['progress']={};room['match_id']=secrets.token_hex(16)
                     event={'type':'replay_go','seed':secrets.randbits(32)}
                     await room['host'].send_json(event);await room['guest'].send_json(event)
@@ -144,17 +155,6 @@ def guest_account(body: GuestRequest):
             return {'player_id':str(row[0]),'linked':row[1]}
     except psycopg.Error:
         raise HTTPException(503,'Account database unavailable')
-
-async def begin_battle(room):
-    if room['phase']!='ready': return
-    room['phase']='playing';room['started']=time.time();room['progress']={};room['match_id']=secrets.token_hex(16)
-    task=room.get('timeout')
-    if task and task is not asyncio.current_task(): task.cancel()
-    for peer in (room['host'],room['guest']): await peer.send_json({'type':'go'})
-
-async def ready_timeout(room):
-    await asyncio.sleep(10)
-    await begin_battle(room)
 
 async def preparation_timeout(room):
     await asyncio.sleep(30)
@@ -274,117 +274,14 @@ def social(body:SocialRequest):
             return {'friends':[{'id':str(b if str(a)==me else a),'accepted':ok,'incoming':str(b)==me,'online':online} for a,b,ok,online in friends],'blocked':[str(r[0]) for r in c.execute('SELECT target FROM arrow_blocks WHERE owner=%s',(me,))],'history':[{'opponent':str(b if str(a)==me else a),'result':'Win' if winner==('host' if str(a)==me else 'guest') else 'Loss','level':level,'duration':duration,'details':details,'date':played.isoformat()} for a,b,winner,level,duration,details,played in history]}
     except psycopg.Error:raise HTTPException(503,'Social database unavailable')
 
-# V143 isolated party channel; existing 1v1 protocol remains unchanged.
-party_clients={}
-parties={}
-party_invites={}
+async def broadcast_ready(room):
+    event={'type':'ready_check','level':room['level'],'round':room.get('round',1),'score':room.get('score'),'ready':list(room['ready']),'remaining':max(0,room['deadline']-time.time())}
+    for peer in (room['host'],room['guest']): await peer.send_json(event)
 
-def party_friend(a,b):
-    try:
-        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as c:
-            social_schema(c)
-            return not blocked(c,a,b) and bool(c.execute('SELECT 1 FROM arrow_friends WHERE accepted AND ((sender=%s AND receiver=%s) OR (sender=%s AND receiver=%s))',(a,b,b,a)).fetchone())
-    except Exception:return False
-
-async def party_send(p,event):
-    for member in list(p['members']):
-        ws=party_clients.get(member)
-        if ws:
-            try:await ws.send_json(event)
-            except Exception:pass
-
-async def party_state(p):
-    await party_send(p,{'type':'party','members':p['members'],'ready':list(p['ready']),'phase':p['phase']})
-
-def party_save(p,result):
-    try:
-        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as c:
-            social_schema(c)
-            c.execute('CREATE TABLE IF NOT EXISTS arrow_team_matches (id TEXT PRIMARY KEY, leader BIGINT, teammate BIGINT, result TEXT, difficulty INT, duration INT, played TIMESTAMPTZ DEFAULT now())')
-            c.execute('INSERT INTO arrow_team_matches(id,leader,teammate,result,difficulty,duration) VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',(p['id'],*p['members'],result,p['difficulty'],int(time.time()-p['started'])))
-    except Exception:pass
-
-async def party_result(p,result):
-    if p['phase']!='playing':return
-    p['phase']='finished';p['ready'].clear()
-    await run_in_threadpool(party_save,p,result)
-    await party_send(p,{'type':'result','result':result})
-
-def party_safe(puzzle,alive):
-    paths=puzzle['paths'];w=puzzle['w'];h=puzzle['h'];occ={tuple(cell):i for i in alive for cell in paths[i]['cells']};out=[]
-    for i in alive:
-        path=paths[i];x,y=path['cells'][0];dx,dy={'R':(1,0),'L':(-1,0),'U':(0,-1),'D':(0,1)}[path['dir']];x+=dx;y+=dy
-        while 0<=x<w and 0<=y<h and (occ.get((x,y),i)==i):x+=dx;y+=dy
-        if not(0<=x<w and 0<=y<h):out.append(i)
-    return out
-
-async def party_ai(p,match):
-    import random
-    while p['phase']=='playing' and p['id']==match:
-        await asyncio.sleep([1.6,1.1,.7,.45,.275][p['difficulty']-1])
-        if p['phase']!='playing' or p['id']!=match:return
-        for k in ('AI1','AI2'):
-            s=p['boards'][k];choices=party_safe(p['puzzle'],s['alive'])
-            if choices:s['alive'].remove(random.choice(choices))
-            s['left']=len(s['alive'])
-        await party_send(p,{'type':'boards','boards':p['boards']})
-        if all(not p['boards'][k]['alive'] for k in ('AI1','AI2')):await party_result(p,'Loss')
-        elif time.time()-p['started']>600:
-            a=sum(p['boards'][k]['left'] for k in p['members']);b=sum(p['boards'][k]['left'] for k in ('AI1','AI2'));await party_result(p,'Win' if a<b else 'Loss' if a>b else 'Draw')
-
-@app.websocket('/party')
-async def party_socket(ws:WebSocket):
-    await ws.accept();me=None
-    try:
-        auth=await asyncio.wait_for(ws.receive_json(),15);me=await run_in_threadpool(lookup_player,auth.get('token'))
-        if not me or me in party_clients:await ws.close(1008);return
-        party_clients[me]=ws;await ws.send_json({'type':'identity','id':me})
-        while True:
-            m=await ws.receive_json();t=m.get('type');p=parties.get(me)
-            if t=='invite' and not p:
-                target=str(m.get('target',''))
-                if target not in party_clients or target in parties or not await run_in_threadpool(party_friend,me,target):await ws.send_json({'type':'error','message':'Friend must be online in My Party and available'});continue
-                party_invites[target]=me;await party_clients[target].send_json({'type':'invite','from':me});await ws.send_json({'type':'info','message':'Invitation sent'})
-            elif t=='accept' and not p:
-                leader=party_invites.pop(me,None)
-                if not leader or leader not in party_clients or leader in parties or not await run_in_threadpool(party_friend,me,leader):continue
-                p={'members':[leader,me],'ready':set(),'heroes':{},'phase':'lobby'};parties[leader]=parties[me]=p;await party_state(p)
-            elif t=='decline':party_invites.pop(me,None)
-            elif p and t=='ready' and p['phase'] in ('lobby','finished'):
-                hero=m.get('hero');
-                if type(hero) is not int or not 0<=hero<10:continue
-                p['heroes'][me]=hero;p['ready'].add(me);await party_state(p)
-            elif p and t=='start' and me==p['members'][0] and p['phase'] in ('lobby','finished') and len(p['ready'])==2:
-                if not await run_in_threadpool(party_friend,*p['members']):continue
-                puzzle=m.get('puzzle');difficulty=m.get('difficulty')
-                if not isinstance(puzzle,dict) or difficulty not in range(1,6):continue
-                try:
-                    paths=puzzle['paths'];assert 1<=len(paths)<=450 and 1<=puzzle['w']<=1000 and 1<=puzzle['h']<=1000
-                    assert all(x['dir'] in ('R','L','U','D') and 1<=len(x['cells'])<=1000 for x in paths)
-                    party_safe(puzzle,list(range(len(paths))))
-                except Exception:continue
-                p.update(phase='playing',id=secrets.token_hex(16),puzzle=puzzle,difficulty=difficulty,started=time.time(),boards={k:{'hero':p['heroes'].get(k,3 if k=='AI1' else 0),'alive':list(range(len(paths))),'left':len(paths),'lives':3,'shield':0} for k in [*p['members'],'AI1','AI2']});p['ready'].clear()
-                await party_send(p,{'type':'start','puzzle':puzzle,'boards':p['boards'],'members':p['members']});asyncio.create_task(party_ai(p,p['id']))
-            elif p and p['phase']=='playing' and t in ('progress','finish'):
-                s=p['boards'][me]
-                if t=='progress' and not s.get('done'):
-                    alive=m.get('alive');life=m.get('lives');sh=m.get('shield',0)
-                    if isinstance(alive,list) and all(type(i) is int and i in s['alive'] for i in alive) and len(set(alive))==len(alive) and type(life) is int and 0<=life<=3:s.update(alive=alive,left=len(alive),lives=life,shield=sh if type(sh) is int else 0)
-                elif t=='finish':
-                    s['done']=True
-                    if m.get('success') is True:s.update(alive=[],left=0)
-                    else:s['lives']=0
-                await party_send(p,{'type':'boards','boards':p['boards']})
-                humans=[p['boards'][k] for k in p['members']]
-                if all(not s['alive'] for s in humans):await party_result(p,'Win')
-                elif all(s.get('done') for s in humans):await party_result(p,'Loss')
-            elif t=='leave':break
-    except (WebSocketDisconnect,RuntimeError,asyncio.TimeoutError,ValueError):pass
-    finally:
-        if me and party_clients.get(me) is ws:
-            party_clients.pop(me,None);p=parties.get(me)
-            if p:
-                if p['phase']=='playing':await party_result(p,'Loss')
-                for k in p['members']:parties.pop(k,None)
-                await party_send(p,{'type':'closed'})
-            party_invites.pop(me,None)
+async def ready_timeout(room):
+    await asyncio.sleep(10)
+    if room['phase']=='ready':
+        room['phase']='expired'
+        for peer in (room['host'],room['guest']):
+            try: await peer.send_json({'type':'error','message':'Readiness expired'});await peer.close()
+            except Exception: pass
