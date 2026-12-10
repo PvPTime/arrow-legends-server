@@ -218,6 +218,7 @@ def google_account(body:GoogleRequest):
 # V141: additive social schema; existing account credentials are untouched.
 def social_schema(c):
     ensure_accounts(c)
+    c.execute('CREATE TABLE IF NOT EXISTS arrow_nicknames (player BIGINT PRIMARY KEY REFERENCES arrow_guest_accounts(player_id), nickname TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS arrow_avatars (player BIGINT PRIMARY KEY REFERENCES arrow_guest_accounts(player_id), picture TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS arrow_friends (sender BIGINT REFERENCES arrow_guest_accounts(player_id), receiver BIGINT REFERENCES arrow_guest_accounts(player_id), accepted BOOLEAN NOT NULL DEFAULT false, PRIMARY KEY(sender,receiver))')
     c.execute('CREATE TABLE IF NOT EXISTS arrow_blocks (owner BIGINT REFERENCES arrow_guest_accounts(player_id), target BIGINT REFERENCES arrow_guest_accounts(player_id), PRIMARY KEY(owner,target))')
@@ -271,7 +272,11 @@ def social(body:SocialRequest):
                     except Exception:raise HTTPException(400,'Invalid profile picture')
                     c.execute('INSERT INTO arrow_avatars VALUES (%s,%s) ON CONFLICT(player) DO UPDATE SET picture=excluded.picture',(me,t))
                 else:c.execute('DELETE FROM arrow_avatars WHERE player=%s',(me,))
-            if action not in ('list','heartbeat','avatar'):
+            if action=='nickname':
+                t=t.strip()
+                if not 2<=len(t)<=24 or not all(ch.isprintable() for ch in t):raise HTTPException(400,'Nickname must contain 2–24 printable characters')
+                c.execute('INSERT INTO arrow_nicknames VALUES (%s,%s) ON CONFLICT(player) DO UPDATE SET nickname=excluded.nickname',(me,t))
+            if action not in ('list','heartbeat','avatar','nickname'):
                 if not re.fullmatch('[0-9]{1,18}',t) or int(t)==int(me) or not c.execute('SELECT 1 FROM arrow_guest_accounts WHERE player_id=%s',(t,)).fetchone():raise HTTPException(400,'Invalid player ID')
                 if action=='request':
                     if blocked(c,me,t):raise HTTPException(403,'Player unavailable')
@@ -288,8 +293,10 @@ def social(body:SocialRequest):
             friends=c.execute("SELECT sender,receiver,accepted, EXISTS(SELECT 1 FROM arrow_presence WHERE player=CASE WHEN sender=%s THEN receiver ELSE sender END AND seen>now()-interval '90 seconds') FROM arrow_friends WHERE sender=%s OR receiver=%s",(me,me,me)).fetchall()
             history=c.execute('SELECT host,guest,winner,level,duration,details,played FROM arrow_matches WHERE host=%s OR guest=%s ORDER BY played DESC LIMIT 100',(me,me)).fetchall()
             ids={int(me)} | {int(b if str(a)==me else a) for a,b,*_ in friends+history}
+            ids.update(int(r[0]) for r in c.execute('SELECT target FROM arrow_blocks WHERE owner=%s',(me,)))
+            nicknames={str(i):name for i,name in c.execute('SELECT player,nickname FROM arrow_nicknames WHERE player=ANY(%s)',(list(ids),))}
             avatars={str(i):pic for i,pic in c.execute('SELECT player,picture FROM arrow_avatars WHERE player=ANY(%s)',(list(ids),))}
-            return {'me':str(me),'avatars':avatars,'friends':[{'id':str(b if str(a)==me else a),'accepted':ok,'incoming':str(b)==me,'online':online} for a,b,ok,online in friends],'blocked':[str(r[0]) for r in c.execute('SELECT target FROM arrow_blocks WHERE owner=%s',(me,))],'history':[{'opponent':str(b if str(a)==me else a),'result':'Win' if winner==('host' if str(a)==me else 'guest') else 'Loss','level':level,'duration':duration,'details':details,'date':played.isoformat()} for a,b,winner,level,duration,details,played in history]}
+            return {'me':str(me),'avatars':avatars,'nicknames':nicknames,'friends':[{'id':str(b if str(a)==me else a),'accepted':ok,'incoming':str(b)==me,'online':online} for a,b,ok,online in friends],'blocked':[str(r[0]) for r in c.execute('SELECT target FROM arrow_blocks WHERE owner=%s',(me,))],'history':[{'opponent':str(b if str(a)==me else a),'result':'Win' if winner==('host' if str(a)==me else 'guest') else 'Loss','level':level,'duration':duration,'details':details,'date':played.isoformat()} for a,b,winner,level,duration,details,played in history]}
     except psycopg.Error:raise HTTPException(503,'Social database unavailable')
 
 async def broadcast_ready(room):
