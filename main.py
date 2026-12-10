@@ -7,7 +7,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V151 ready'}
+def health(): return {'status':'Arrow Legends V154 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -39,9 +39,11 @@ async def socket(ws:WebSocket):
                     while code in rooms: code=str(secrets.randbelow(900000)+100000)
                     room={'host':peer,'guest':ws,'phase':'accepting','accept':set(),'players':[pid,player],'auto':True,'level':secrets.randbelow(102)+1,'score':{'host':0,'guest':0},'round':1};rooms[code]=room;role='guest'
                     assignments[peer]=(code,room,'host');assignments[ws]=(code,room,'guest')
+                    names=await run_in_threadpool(match_names154,pid,player)
+                    room['accept_deadline']=time.monotonic()+30
                     room['timeout']=asyncio.create_task(accept_timeout(code,room))
-                    await peer.send_json({'type':'found','host':True,'opponent':player,'hero':hero})
-                    await ws.send_json({'type':'found','host':False,'opponent':pid,'hero':ph})
+                    for sock,is_host,own,opp,h in ((peer,True,pid,player,hero),(ws,False,player,pid,ph)):
+                        await sock.send_json({'type':'found','host':is_host,'opponent':opp,'hero':h,'own_name':names.get(own,'Player #'+own),'opponent_name':names.get(opp,'Player #'+opp),'level':room['level'],'remaining':max(0,room['accept_deadline']-time.monotonic())})
                     continue
                 if ws in queue: continue
                 if t=='create' and len(rooms)<1000:
@@ -58,8 +60,10 @@ async def socket(ws:WebSocket):
             other=room['guest' if role=='host' else 'host']
             if other is None: continue
             phase=room['phase']
-            if t=='accept' and phase=='accepting':
+            if t=='accept' and phase=='accepting' and time.monotonic()<room['accept_deadline']:
                 room['accept'].add(role)
+                for sock in (room['host'],room['guest']):
+                    await sock.send_json({'type':'accept_status','host':'host' in room['accept'],'guest':'guest' in room['accept']})
                 if len(room['accept'])==2:
                     room['phase']='paired'
                     room['timeout'].cancel()
@@ -359,3 +363,11 @@ def party150(body:SocialRequest):
             if p: members=[{'id':str(i),'name':n or 'Player #'+str(i)} for i,n in c.execute('SELECT m.player,n.nickname FROM arrow_party_members m LEFT JOIN arrow_nicknames n ON n.player=m.player WHERE m.party=%s',(p[0],))]
             return {'incoming':{'id':incoming[0],'sender':str(incoming[1]),'remaining':max(0,incoming[2]-now),'name':incoming[3] or 'Player #'+str(incoming[1]),'picture':incoming[4],'presented':incoming[5]} if incoming else None,'outgoing':{'id':outgoing[0],'receiver':str(outgoing[1]),'status':outgoing[2],'presented':outgoing[4],'playing':bool(activity and activity[0])} if outgoing else None,'members':members}
     except psycopg.Error: raise HTTPException(503,'Party database unavailable')
+
+
+def match_names154(a,b):
+    try:
+        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=5) as c:
+            return {str(i):n for i,n in c.execute('SELECT player,nickname FROM arrow_nicknames WHERE player IN (%s,%s)',(a,b))}
+    except (psycopg.Error,KeyError):
+        return {}
