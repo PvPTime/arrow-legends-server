@@ -1,13 +1,13 @@
 import asyncio
 from starlette.concurrency import run_in_threadpool
-import json,secrets
+import json,secrets,time
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 app=FastAPI()
 rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V126 ready'}
+def health(): return {'status':'Arrow Legends V141 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -31,9 +31,10 @@ async def socket(ws:WebSocket):
                         await ws.send_json({'type':'error','message':'Guest account required'});continue
                     if any(v[0]==player for v in queue.values()) or any(player in r.get('players',[]) for r in rooms.values()):
                         await ws.send_json({'type':'error','message':'Account already searching or playing'});continue
-                    if not queue:
+                    peer=await run_in_threadpool(eligible_peer,player,list(queue.items()))
+                    if peer is None or peer not in queue:
                         queue[ws]=(player,hero,False);await ws.send_json({'type':'searching'});continue
-                    peer=next(iter(queue));pid,ph,pa=queue.pop(peer)
+                    pid,ph,pa=queue.pop(peer)
                     code=str(secrets.randbelow(900000)+100000)
                     while code in rooms: code=str(secrets.randbelow(900000)+100000)
                     room={'host':peer,'guest':ws,'phase':'accepting','accept':set(),'players':[pid,player],'auto':True};rooms[code]=room;role='guest'
@@ -49,9 +50,12 @@ async def socket(ws:WebSocket):
                 if t=='create' and len(rooms)<1000:
                     code=str(secrets.randbelow(900000)+100000)
                     while code in rooms: code=str(secrets.randbelow(900000)+100000)
-                    room={'host':ws,'guest':None,'phase':'waiting'};rooms[code]=room;role='host';await ws.send_json({'type':'room','code':code})
+                    room={'host':ws,'guest':None,'phase':'waiting','players':[await run_in_threadpool(lookup_player,m.get('token')),None]};rooms[code]=room;role='host';await ws.send_json({'type':'room','code':code})
                 elif t=='join' and isinstance(m.get('code'),str) and m['code'] in rooms and rooms[m['code']]['guest'] is None and rooms[m['code']]['phase']=='waiting':
-                    code=m['code'];room=rooms[code];room['guest']=ws;role='guest';room['phase']='paired';await ws.send_json({'type':'room','code':code});await room['host'].send_json({'type':'paired'});await ws.send_json({'type':'paired'})
+                    code=m['code'];room=rooms[code];pid=await run_in_threadpool(lookup_player,m.get('token'))
+                    if not pid or not room['players'][0] or not await run_in_threadpool(can_pair,pid,room['players'][0]) or room['guest'] is not None or rooms.get(code) is not room:
+                        room=None;await ws.send_json({'type':'error','message':'Room unavailable'});continue
+                    room['players'][1]=pid;room['guest']=ws;role='guest';room['phase']='paired';await ws.send_json({'type':'room','code':code});await room['host'].send_json({'type':'paired'});await ws.send_json({'type':'paired'})
                 else: await ws.send_json({'type':'error','message':'Room unavailable. Go Back and try again.'})
                 continue
             other=room['guest' if role=='host' else 'host']
@@ -64,19 +68,20 @@ async def socket(ws:WebSocket):
                     room['timeout'].cancel()
                     room['timeout']=asyncio.create_task(preparation_timeout(room))
                     await room['host'].send_json({'type':'auto_start','level':25});await room['guest'].send_json({'type':'auto_start','level':25})
-            elif t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000 and (not room.get('auto') or m['level']==25): room['phase']='preparing';await other.send_json(m)
+            elif t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000 and (not room.get('auto') or m['level']==25): room['phase']='preparing';room['level']=m['level'];await other.send_json(m)
             elif t=='prepared' and role=='guest' and phase=='preparing': room['phase']='prepared';await other.send_json(m)
             elif t=='go' and role=='host' and phase=='prepared':
-                room['phase']='playing';
+                room['phase']='playing';room['started']=time.time();room['progress']={};room['match_id']=secrets.token_hex(16);
                 if room.get('timeout'): room['timeout'].cancel()
                 await other.send_json(m)
-            elif t=='progress' and phase=='playing': await other.send_json(m)
+            elif t=='progress' and phase=='playing':
+                room.setdefault('progress',{})[role]={k:m.get(k) for k in ('hero','left','lives')};await other.send_json(m)
             elif t=='finish' and phase=='playing' and isinstance(m.get('success'),bool):
-                room['phase']='finished';room['replay']=set();winner=role if m['success'] else ('guest' if role=='host' else 'host');result={'type':'result','winner':winner};await ws.send_json(result);await other.send_json(result)
+                room['phase']='finished';room['replay']=set();winner=role if m['success'] else ('guest' if role=='host' else 'host');result={'type':'result','winner':winner};await run_in_threadpool(save_match,room,winner);await ws.send_json(result);await other.send_json(result)
             elif t=='replay' and phase=='finished':
                 room['replay'].add(role)
                 if len(room['replay'])==2:
-                    room['phase']='playing';room['replay'].clear()
+                    room['phase']='playing';room['replay'].clear();room['started']=time.time();room['progress']={};room['match_id']=secrets.token_hex(16)
                     event={'type':'replay_go','seed':secrets.randbits(32)}
                     await room['host'].send_json(event);await room['guest'].send_json(event)
                 else: await ws.send_json({'type':'replay_wait'})
@@ -87,6 +92,7 @@ async def socket(ws:WebSocket):
         if room is None and assigned: code,room,role=assigned
         if room is not None:
             if room.get('timeout'): room['timeout'].cancel()
+            if room['phase']=='playing': await run_in_threadpool(save_match,room,'guest' if role=='host' else 'host')
             rooms.pop(code,None);room['phase']='closed';other=room['guest' if role=='host' else 'host']
             if other:
                 assignments.pop(other,None)
@@ -188,3 +194,62 @@ def google_account(body:GoogleRequest):
             return {'player_id':str(row[0]),'token':token,'linked':True}
     except psycopg.errors.UniqueViolation: raise HTTPException(409,'Google already linked to another player; use sign in')
     except psycopg.Error: raise HTTPException(503,'Database unavailable')
+
+# V141: additive social schema; existing account credentials are untouched.
+def social_schema(c):
+    ensure_accounts(c)
+    c.execute('CREATE TABLE IF NOT EXISTS arrow_friends (sender BIGINT REFERENCES arrow_guest_accounts(player_id), receiver BIGINT REFERENCES arrow_guest_accounts(player_id), accepted BOOLEAN NOT NULL DEFAULT false, PRIMARY KEY(sender,receiver))')
+    c.execute('CREATE TABLE IF NOT EXISTS arrow_blocks (owner BIGINT REFERENCES arrow_guest_accounts(player_id), target BIGINT REFERENCES arrow_guest_accounts(player_id), PRIMARY KEY(owner,target))')
+    c.execute('CREATE TABLE IF NOT EXISTS arrow_presence (player BIGINT PRIMARY KEY REFERENCES arrow_guest_accounts(player_id), seen TIMESTAMPTZ DEFAULT now())')
+    c.execute('CREATE TABLE IF NOT EXISTS arrow_matches (id TEXT PRIMARY KEY, host BIGINT REFERENCES arrow_guest_accounts(player_id), guest BIGINT REFERENCES arrow_guest_accounts(player_id), winner TEXT, level INT, duration INT, details JSONB, played TIMESTAMPTZ DEFAULT now())')
+def blocked(c,a,b):
+    return c.execute('SELECT 1 FROM arrow_blocks WHERE (owner=%s AND target=%s) OR (owner=%s AND target=%s)',(a,b,b,a)).fetchone() is not None
+def can_pair(a,b):
+    if not a or not b or a==b:return False
+    try:
+        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as c:
+            social_schema(c);return not blocked(c,a,b)
+    except Exception:return False
+def eligible_peer(player,entries):
+    for ws,v in entries:
+        if can_pair(player,v[0]):return ws
+    return None
+def save_match(room,winner):
+    a,b=room.get('players',[None,None])
+    if not a or not b or not room.get('match_id'):return
+    try:
+        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as c:
+            social_schema(c);c.execute('INSERT INTO arrow_matches(id,host,guest,winner,level,duration,details) VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb) ON CONFLICT DO NOTHING',(room['match_id'],a,b,winner,room.get('level'),max(0,int(time.time()-room['started'])),json.dumps(room.get('progress',{}))))
+    except Exception:
+        import logging;logging.exception('Match history write failed')
+class SocialRequest(BaseModel):
+    token:str
+    action:str='list'
+    target:str=''
+@app.post('/social')
+def social(body:SocialRequest):
+    me=lookup_player(body.token)
+    if not me:raise HTTPException(401,'Account required')
+    try:
+        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as c:
+            social_schema(c)
+            c.execute('INSERT INTO arrow_presence(player) VALUES (%s) ON CONFLICT(player) DO UPDATE SET seen=now()',(me,))
+            action=body.action;t=body.target
+            if action not in ('list','heartbeat'):
+                if not re.fullmatch('[0-9]{1,18}',t) or int(t)==int(me) or not c.execute('SELECT 1 FROM arrow_guest_accounts WHERE player_id=%s',(t,)).fetchone():raise HTTPException(400,'Invalid player ID')
+                if action=='request':
+                    if blocked(c,me,t):raise HTTPException(403,'Player unavailable')
+                    if not c.execute('SELECT 1 FROM arrow_friends WHERE (sender=%s AND receiver=%s) OR (sender=%s AND receiver=%s)',(me,t,t,me)).fetchone():c.execute('INSERT INTO arrow_friends(sender,receiver) VALUES (%s,%s)',(me,t))
+                elif action=='accept':
+                    if blocked(c,me,t):raise HTTPException(403,'Player unavailable')
+                    c.execute('UPDATE arrow_friends SET accepted=true WHERE sender=%s AND receiver=%s',(t,me))
+                elif action in ('remove','block'):
+                    c.execute('DELETE FROM arrow_friends WHERE (sender=%s AND receiver=%s) OR (sender=%s AND receiver=%s)',(me,t,t,me))
+                    if action=='block':c.execute('INSERT INTO arrow_blocks VALUES (%s,%s) ON CONFLICT DO NOTHING',(me,t))
+                elif action=='unblock':c.execute('DELETE FROM arrow_blocks WHERE owner=%s AND target=%s',(me,t))
+                else:raise HTTPException(400,'Unknown action')
+            if action=='heartbeat':return {'ok':True}
+            friends=c.execute("SELECT sender,receiver,accepted, EXISTS(SELECT 1 FROM arrow_presence WHERE player=CASE WHEN sender=%s THEN receiver ELSE sender END AND seen>now()-interval '90 seconds') FROM arrow_friends WHERE sender=%s OR receiver=%s",(me,me,me)).fetchall()
+            history=c.execute('SELECT host,guest,winner,level,duration,details,played FROM arrow_matches WHERE host=%s OR guest=%s ORDER BY played DESC LIMIT 100',(me,me)).fetchall()
+            return {'friends':[{'id':str(b if str(a)==me else a),'accepted':ok,'incoming':str(b)==me,'online':online} for a,b,ok,online in friends],'blocked':[str(r[0]) for r in c.execute('SELECT target FROM arrow_blocks WHERE owner=%s',(me,))],'history':[{'opponent':str(b if str(a)==me else a),'result':'Win' if winner==('host' if str(a)==me else 'guest') else 'Loss','level':level,'duration':duration,'details':details,'date':played.isoformat()} for a,b,winner,level,duration,details,played in history]}
+    except psycopg.Error:raise HTTPException(503,'Social database unavailable')
