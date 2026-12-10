@@ -2,12 +2,13 @@ import asyncio
 from starlette.concurrency import run_in_threadpool
 import json,secrets,time
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from team import install as install_team_routes
 app=FastAPI()
 rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V155 ready'}
+def health(): return {'status':'Arrow Legends V156 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -395,3 +396,20 @@ def match_avatars156(a,b):
             return {str(i):pic for i,pic in c.execute('SELECT player,picture FROM arrow_avatars WHERE player IN (%s,%s)',(a,b))}
     except (psycopg.Error,KeyError):
         return {}
+
+
+def team_party_players(player):
+    """Use current party membership for the same-team join shortcut."""
+    try:
+        with psycopg.connect(os.environ['DATABASE_URL'], connect_timeout=5) as conn:
+            return {
+                str(row[0]) for row in conn.execute(
+                    'SELECT player FROM arrow_party_members WHERE party='
+                    '(SELECT party FROM arrow_party_members WHERE player=%s)', (player,)
+                )
+            }
+    except (psycopg.Error, KeyError):
+        return set()
+
+
+install_team_routes(app, lookup_player, can_pair, match_names154, team_party_players)
