@@ -2,13 +2,14 @@ import asyncio
 from starlette.concurrency import run_in_threadpool
 import json,secrets,time
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from ranked import award, install as install_ranked
 from team import install as install_team_routes
 app=FastAPI()
 rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V156 ready'}
+def health(): return {'status':'Arrow Legends V157 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -104,7 +105,7 @@ async def socket(ws:WebSocket):
                 room['replay'].add(role)
                 if len(room['replay'])==2:
                     if room.get('auto'):
-                        room.update(phase='paired',round=1,score={'host':0,'guest':0},level=secrets.randbelow(102)+1,match_id=secrets.token_hex(16));room['timeout']=asyncio.create_task(preparation_timeout(room))
+                        room.update(unranked_replay=True,phase='paired',round=1,score={'host':0,'guest':0},level=secrets.randbelow(102)+1,match_id=secrets.token_hex(16));room['timeout']=asyncio.create_task(preparation_timeout(room))
                         for peer in (room['host'],room['guest']): await peer.send_json({'type':'next_round','level':room['level'],'round':1,'score':room['score']})
                         continue
                     room['phase']='playing';room['replay'].clear();room['started']=time.time();room['progress']={};room['match_id']=secrets.token_hex(16)
@@ -118,7 +119,9 @@ async def socket(ws:WebSocket):
         if room is None and assigned: code,room,role=assigned
         if room is not None:
             if room.get('timeout'): room['timeout'].cancel()
-            if room['phase']=='playing': await run_in_threadpool(save_match,room,'guest' if role=='host' else 'host')
+            if room['phase']=='playing':
+                room['abandoned']=role
+                await run_in_threadpool(save_match,room,'guest' if role=='host' else 'host')
             rooms.pop(code,None);room['phase']='closed';other=room['guest' if role=='host' else 'host']
             if other:
                 assignments.pop(other,None)
@@ -248,6 +251,7 @@ def save_match(room,winner):
     try:
         with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as c:
             social_schema(c);c.execute('INSERT INTO arrow_matches(id,host,guest,winner,level,duration,details) VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb) ON CONFLICT DO NOTHING',(room['match_id'],a,b,winner,room.get('level'),max(0,int(time.time()-room['started'])),json.dumps(room.get('progress',{}))))
+            award(c,room,winner)
     except Exception:
         import logging;logging.exception('Match history write failed')
 class SocialRequest(BaseModel):
@@ -413,3 +417,5 @@ def team_party_players(player):
 
 
 install_team_routes(app, lookup_player, can_pair, match_names154, team_party_players)
+
+install_ranked(app,lookup_player)
