@@ -5,3 +5,5 @@ psycopg[binary]>=3.2,<4
 
 google-auth>=2,<3
 requests>=2,<3
+
+Pillow>=11,<13

@@ -7,7 +7,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V145 ready'}
+def health(): return {'status':'Arrow Legends V147 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -218,6 +218,7 @@ def google_account(body:GoogleRequest):
 # V141: additive social schema; existing account credentials are untouched.
 def social_schema(c):
     ensure_accounts(c)
+    c.execute('CREATE TABLE IF NOT EXISTS arrow_avatars (player BIGINT PRIMARY KEY REFERENCES arrow_guest_accounts(player_id), picture TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS arrow_friends (sender BIGINT REFERENCES arrow_guest_accounts(player_id), receiver BIGINT REFERENCES arrow_guest_accounts(player_id), accepted BOOLEAN NOT NULL DEFAULT false, PRIMARY KEY(sender,receiver))')
     c.execute('CREATE TABLE IF NOT EXISTS arrow_blocks (owner BIGINT REFERENCES arrow_guest_accounts(player_id), target BIGINT REFERENCES arrow_guest_accounts(player_id), PRIMARY KEY(owner,target))')
     c.execute('CREATE TABLE IF NOT EXISTS arrow_presence (player BIGINT PRIMARY KEY REFERENCES arrow_guest_accounts(player_id), seen TIMESTAMPTZ DEFAULT now())')
@@ -255,7 +256,22 @@ def social(body:SocialRequest):
             social_schema(c)
             c.execute('INSERT INTO arrow_presence(player) VALUES (%s) ON CONFLICT(player) DO UPDATE SET seen=now()',(me,))
             action=body.action;t=body.target
-            if action not in ('list','heartbeat'):
+            if action=='avatar':
+                if t:
+                    import base64, io
+                    from PIL import Image
+                    try:
+                        if len(t)>100000 or not t.startswith('data:image/jpeg;base64,'):raise ValueError()
+                        raw=base64.b64decode(t.split(',',1)[1],validate=True)
+                        with Image.open(io.BytesIO(raw)) as im:
+                            if im.format!='JPEG' or max(im.size)>256:raise ValueError()
+                            im.load()
+                            out=io.BytesIO();im.convert('RGB').save(out,format='JPEG',quality=80)
+                        t='data:image/jpeg;base64,'+base64.b64encode(out.getvalue()).decode()
+                    except Exception:raise HTTPException(400,'Invalid profile picture')
+                    c.execute('INSERT INTO arrow_avatars VALUES (%s,%s) ON CONFLICT(player) DO UPDATE SET picture=excluded.picture',(me,t))
+                else:c.execute('DELETE FROM arrow_avatars WHERE player=%s',(me,))
+            if action not in ('list','heartbeat','avatar'):
                 if not re.fullmatch('[0-9]{1,18}',t) or int(t)==int(me) or not c.execute('SELECT 1 FROM arrow_guest_accounts WHERE player_id=%s',(t,)).fetchone():raise HTTPException(400,'Invalid player ID')
                 if action=='request':
                     if blocked(c,me,t):raise HTTPException(403,'Player unavailable')
@@ -271,7 +287,9 @@ def social(body:SocialRequest):
             if action=='heartbeat':return {'ok':True}
             friends=c.execute("SELECT sender,receiver,accepted, EXISTS(SELECT 1 FROM arrow_presence WHERE player=CASE WHEN sender=%s THEN receiver ELSE sender END AND seen>now()-interval '90 seconds') FROM arrow_friends WHERE sender=%s OR receiver=%s",(me,me,me)).fetchall()
             history=c.execute('SELECT host,guest,winner,level,duration,details,played FROM arrow_matches WHERE host=%s OR guest=%s ORDER BY played DESC LIMIT 100',(me,me)).fetchall()
-            return {'friends':[{'id':str(b if str(a)==me else a),'accepted':ok,'incoming':str(b)==me,'online':online} for a,b,ok,online in friends],'blocked':[str(r[0]) for r in c.execute('SELECT target FROM arrow_blocks WHERE owner=%s',(me,))],'history':[{'opponent':str(b if str(a)==me else a),'result':'Win' if winner==('host' if str(a)==me else 'guest') else 'Loss','level':level,'duration':duration,'details':details,'date':played.isoformat()} for a,b,winner,level,duration,details,played in history]}
+            ids={int(me)} | {int(b if str(a)==me else a) for a,b,*_ in friends+history}
+            avatars={str(i):pic for i,pic in c.execute('SELECT player,picture FROM arrow_avatars WHERE player=ANY(%s)',(list(ids),))}
+            return {'me':str(me),'avatars':avatars,'friends':[{'id':str(b if str(a)==me else a),'accepted':ok,'incoming':str(b)==me,'online':online} for a,b,ok,online in friends],'blocked':[str(r[0]) for r in c.execute('SELECT target FROM arrow_blocks WHERE owner=%s',(me,))],'history':[{'opponent':str(b if str(a)==me else a),'result':'Win' if winner==('host' if str(a)==me else 'guest') else 'Loss','level':level,'duration':duration,'details':details,'date':played.isoformat()} for a,b,winner,level,duration,details,played in history]}
     except psycopg.Error:raise HTTPException(503,'Social database unavailable')
 
 async def broadcast_ready(room):
