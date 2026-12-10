@@ -7,7 +7,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V150 ready'}
+def health(): return {'status':'Arrow Legends V151 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -67,7 +67,7 @@ async def socket(ws:WebSocket):
                     await room['host'].send_json({'type':'auto_start','level':room['level']});await room['guest'].send_json({'type':'auto_start','level':room['level']})
             elif t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000 and (not room.get('auto') or m['level']==room['level']): room['phase']='preparing';room['level']=m['level'];await other.send_json(m)
             elif t=='prepared' and role=='guest' and phase=='preparing':
-                room['phase']='ready';room['ready']=set();room['deadline']=time.time()+10
+                room['phase']='ready';room['ready']=set();room['deadline']=time.time()+30
                 if room.get('timeout'): room['timeout'].cancel()
                 room['timeout']=asyncio.create_task(ready_timeout(room))
                 await broadcast_ready(room)
@@ -164,7 +164,7 @@ async def preparation_timeout(room):
             except Exception: pass
 
 async def accept_timeout(code,room):
-    await asyncio.sleep(20)
+    await asyncio.sleep(30)
     if room['phase']=='accepting':
         room['phase']='expired'
         for role,peer in (('host',room['host']),('guest',room['guest'])):
@@ -305,7 +305,7 @@ async def broadcast_ready(room):
     for peer in (room['host'],room['guest']): await peer.send_json(event)
 
 async def ready_timeout(room):
-    await asyncio.sleep(10)
+    await asyncio.sleep(30)
     if room['phase']=='ready':
         room['phase']='expired'
         for peer in (room['host'],room['guest']):
