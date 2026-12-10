@@ -7,7 +7,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V147 ready'}
+def health(): return {'status':'Arrow Legends V149 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -310,3 +310,44 @@ async def ready_timeout(room):
         for peer in (room['host'],room['guest']):
             try: await peer.send_json({'type':'error','message':'Readiness expired'});await peer.close()
             except Exception: pass
+
+@app.post('/party')
+def party149(body:SocialRequest):
+    me=lookup_player(body.token)
+    if not me: raise HTTPException(401,'Account required')
+    me=int(me)
+    try:
+        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as c:
+            social_schema(c)
+            c.execute('CREATE TABLE IF NOT EXISTS arrow_party_invites (id TEXT PRIMARY KEY, sender BIGINT NOT NULL, receiver BIGINT NOT NULL, expires DOUBLE PRECISION NOT NULL, status TEXT NOT NULL DEFAULT \'pending\')')
+            c.execute('CREATE TABLE IF NOT EXISTS arrow_party_members (player BIGINT PRIMARY KEY, party TEXT NOT NULL)')
+            c.execute('SELECT pg_advisory_xact_lock(149149)')
+            now=time.time(); action=body.action; target=body.target
+            c.execute("UPDATE arrow_party_invites SET status='expired' WHERE status='pending' AND expires<=%s",(now,))
+            def membership(p): return c.execute('SELECT party FROM arrow_party_members WHERE player=%s',(p,)).fetchone()
+            def friends(a,b): return not blocked(c,a,b) and bool(c.execute('SELECT 1 FROM arrow_friends WHERE accepted AND ((sender=%s AND receiver=%s) OR (sender=%s AND receiver=%s))',(a,b,b,a)).fetchone())
+            if action=='invite':
+                if not re.fullmatch('[0-9]{1,18}',target): raise HTTPException(400,'Invalid player ID')
+                other=int(target)
+                if other==me or not friends(me,other): raise HTTPException(403,'Friend unavailable')
+                if membership(me) or membership(other): raise HTTPException(409,'A player is already in a party')
+                if c.execute("SELECT 1 FROM arrow_party_invites WHERE status='pending' AND (sender IN (%s,%s) OR receiver IN (%s,%s))",(me,other,me,other)).fetchone(): raise HTTPException(409,'Invitation already pending')
+                c.execute('INSERT INTO arrow_party_invites(id,sender,receiver,expires) VALUES (%s,%s,%s,%s)',(secrets.token_hex(16),me,other,now+30))
+            elif action in ('accept','decline'):
+                row=c.execute("SELECT sender FROM arrow_party_invites WHERE id=%s AND receiver=%s AND status='pending' AND expires>%s",(target,me,now)).fetchone()
+                if not row: raise HTTPException(409,'Invitation expired or unavailable')
+                sender=row[0]
+                if action=='accept':
+                    if not friends(me,sender) or membership(me) or membership(sender): raise HTTPException(409,'Party unavailable')
+                    c.execute('INSERT INTO arrow_party_members VALUES (%s,%s),(%s,%s)',(me,target,sender,target))
+                c.execute('UPDATE arrow_party_invites SET status=%s WHERE id=%s',('accepted' if action=='accept' else 'declined',target))
+            elif action=='leave':
+                p=membership(me)
+                if p:c.execute('DELETE FROM arrow_party_members WHERE party=%s',(p[0],))
+            elif action!='poll': raise HTTPException(400,'Unknown action')
+            incoming=c.execute("SELECT i.id,i.sender,i.expires,n.nickname,a.picture FROM arrow_party_invites i LEFT JOIN arrow_nicknames n ON n.player=i.sender LEFT JOIN arrow_avatars a ON a.player=i.sender WHERE i.receiver=%s AND i.status='pending' ORDER BY i.expires LIMIT 1",(me,)).fetchone()
+            outgoing=c.execute('SELECT id,receiver,status,expires FROM arrow_party_invites WHERE sender=%s ORDER BY expires DESC LIMIT 1',(me,)).fetchone()
+            p=membership(me); members=[]
+            if p: members=[{'id':str(i),'name':n or 'Player #'+str(i)} for i,n in c.execute('SELECT m.player,n.nickname FROM arrow_party_members m LEFT JOIN arrow_nicknames n ON n.player=m.player WHERE m.party=%s',(p[0],))]
+            return {'incoming':{'id':incoming[0],'sender':str(incoming[1]),'remaining':max(0,incoming[2]-now),'name':incoming[3] or 'Player #'+str(incoming[1]),'picture':incoming[4]} if incoming else None,'outgoing':{'id':outgoing[0],'receiver':str(outgoing[1]),'status':outgoing[2]} if outgoing else None,'members':members}
+    except psycopg.Error: raise HTTPException(503,'Party database unavailable')
