@@ -7,7 +7,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V154 ready'}
+def health(): return {'status':'Arrow Legends V155 ready'}
 @app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
@@ -309,12 +309,27 @@ async def broadcast_ready(room):
     for peer in (room['host'],room['guest']): await peer.send_json(event)
 
 async def ready_timeout(room):
-    await asyncio.sleep(30)
-    if room['phase']=='ready':
-        room['phase']='expired'
-        for peer in (room['host'],room['guest']):
-            try: await peer.send_json({'type':'error','message':'Readiness expired'});await peer.close()
-            except Exception: pass
+    await asyncio.sleep(max(0,room['deadline']-time.time()))
+    if room['phase']!='ready': return
+    ready=room['ready']
+    winner=next(iter(ready)) if len(ready)==1 else None
+    room['phase']='finished';room['replay']=set()
+    room.setdefault('match_id',secrets.token_hex(16));room.setdefault('started',time.time())
+    if winner and room.get('auto'):
+        room['score'][winner]+=1
+        if room['score'][winner]<2:
+            room['phase']='paired';room['round']+=1;room['level']=secrets.randbelow(102)+1
+            room['timeout']=asyncio.create_task(preparation_timeout(room))
+            event={'type':'next_round','winner':winner,'level':room['level'],'round':room['round'],'score':room['score'],'forfeit':True}
+            for peer in (room['host'],room['guest']):
+                try: await peer.send_json(event)
+                except Exception: pass
+            return
+    await run_in_threadpool(save_match,room,winner or 'both_loss')
+    event={'type':'result','winner':winner,'double_loss':winner is None,'score':room.get('score'),'forfeit':True}
+    for peer in (room['host'],room['guest']):
+        try: await peer.send_json(event)
+        except Exception: pass
 
 @app.post('/party')
 def party150(body:SocialRequest):
