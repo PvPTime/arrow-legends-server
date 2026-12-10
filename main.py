@@ -40,10 +40,11 @@ async def socket(ws:WebSocket):
                     room={'host':peer,'guest':ws,'phase':'accepting','accept':set(),'players':[pid,player],'auto':True,'level':secrets.randbelow(102)+1,'score':{'host':0,'guest':0},'round':1};rooms[code]=room;role='guest'
                     assignments[peer]=(code,room,'host');assignments[ws]=(code,room,'guest')
                     names=await run_in_threadpool(match_names154,pid,player)
+                    avatars=await run_in_threadpool(match_avatars156,pid,player)
                     room['accept_deadline']=time.monotonic()+30
                     room['timeout']=asyncio.create_task(accept_timeout(code,room))
                     for sock,is_host,own,opp,h in ((peer,True,pid,player,hero),(ws,False,player,pid,ph)):
-                        await sock.send_json({'type':'found','host':is_host,'opponent':opp,'hero':h,'own_name':names.get(own,'Player #'+own),'opponent_name':names.get(opp,'Player #'+opp),'level':room['level'],'remaining':max(0,room['accept_deadline']-time.monotonic())})
+                        await sock.send_json({'type':'found','host':is_host,'opponent':opp,'own_avatar':avatars.get(own),'opponent_avatar':avatars.get(opp),'own_name':names.get(own,'Player #'+own),'opponent_name':names.get(opp,'Player #'+opp),'level':room['level'],'remaining':max(0,room['accept_deadline']-time.monotonic())})
                     continue
                 if ws in queue: continue
                 if t=='create' and len(rooms)<1000:
@@ -384,5 +385,13 @@ def match_names154(a,b):
     try:
         with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=5) as c:
             return {str(i):n for i,n in c.execute('SELECT player,nickname FROM arrow_nicknames WHERE player IN (%s,%s)',(a,b))}
+    except (psycopg.Error,KeyError):
+        return {}
+
+
+def match_avatars156(a,b):
+    try:
+        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=5) as c:
+            return {str(i):pic for i,pic in c.execute('SELECT player,picture FROM arrow_avatars WHERE player IN (%s,%s)',(a,b))}
     except (psycopg.Error,KeyError):
         return {}
