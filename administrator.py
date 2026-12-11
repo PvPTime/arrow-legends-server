@@ -1,0 +1,314 @@
+"""Google-authenticated Royal Marketplace administration."""
+import hashlib
+from io import BytesIO
+import os
+from pathlib import Path
+import secrets
+import re
+import warnings
+
+from fastapi import Cookie, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from PIL import Image, ImageSequence
+import psycopg
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from marketplace import Item, SLOTS, card
+from datetime import datetime, timezone
+
+ROOT = Path(__file__).with_name('admin187')
+COOKIE = 'arrow_admin187'
+MAX_MEDIA = 8 * 1024 * 1024
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def connection():
+    return psycopg.connect(os.environ['DATABASE_URL'], connect_timeout=10)
+
+
+def allowed_subjects():
+    return [s.strip() for s in os.getenv('ARROW_ADMIN_GOOGLE_SUBS', '').split(',') if s.strip()]
+
+
+def require_admin(c, token):
+    row = c.execute("""
+        UPDATE arrow_admin_sessions187 s SET seen=now() FROM arrow_guest_accounts a
+        WHERE s.digest=%s AND s.player=a.player_id AND a.google_sub=ANY(%s)
+          AND s.seen>now()-interval '15 minutes' AND s.expires>now() RETURNING s.player
+    """, (digest(token or ''), allowed_subjects())).fetchone()
+    if not row:
+        raise HTTPException(401, 'Administrator sign-in required')
+    return row[0]
+
+
+def audit(c, actor, action, id=None, old=None, new=None):
+    c.execute('INSERT INTO arrow_market_activity187(actor,action,item,previous,current) VALUES (%s,%s,%s,%s,%s)',
+              (actor, action, id, Jsonb(old) if old is not None else None, Jsonb(new) if new is not None else None))
+
+
+def clean_media(raw, mime):
+    try:
+        if mime in ('image/png', 'image/jpeg', 'image/webp', 'image/gif'):
+            with warnings.catch_warnings():
+                warnings.simplefilter('error', Image.DecompressionBombWarning)
+                with Image.open(BytesIO(raw), formats=['PNG', 'JPEG', 'WEBP', 'GIF']) as image:
+                    frames = getattr(image, 'n_frames', 1)
+                    if image.width > 2048 or image.height > 2048 or frames > 120 or image.width * image.height * frames > 42000000:
+                        raise ValueError()
+                    pictures, durations = [], []
+                    for frame in ImageSequence.Iterator(image):
+                        pictures.append(frame.convert('RGBA'))
+                        durations.append(max(20, min(int(frame.info.get('duration') or 100), 10000)))
+                    output = BytesIO()
+                    pictures[0].save(output, 'WEBP', save_all=frames > 1, append_images=pictures[1:],
+                                     duration=durations, loop=0)
+                    content = output.getvalue()
+                    if len(content) > MAX_MEDIA:
+                        raise ValueError()
+                    return 'image/webp', content
+        if mime == 'audio/mpeg':
+            from mutagen.mp3 import MP3
+            from mutagen import MutagenError
+            try:
+                audio = MP3(BytesIO(raw))
+                if 0 < audio.info.length <= 900 and 8000 <= audio.info.sample_rate <= 48000:
+                    output = BytesIO(raw)
+                    audio.delete(output)
+                    return mime, output.getvalue()
+            except MutagenError:
+                pass
+    except (ValueError, OSError, SyntaxError, EOFError, Image.DecompressionBombWarning, Image.DecompressionBombError):
+        pass
+    raise HTTPException(415, 'Upload a valid PNG, JPEG, GIF, WebP or MP3 within the displayed limits')
+
+
+class Login(BaseModel):
+    credential: str = Field(max_length=8192)
+
+
+class Edit(BaseModel):
+    id: str | None = Field(default=None, pattern=r'^[a-z0-9_]{1,64}$')
+    revision: int = Field(default=0, ge=0)
+    item: Item
+
+
+def install(app):
+    @app.middleware('http')
+    async def admin_headers(request, call_next):
+        if not request.url.path.startswith('/admin/api/'):
+            return await call_next(request)
+        if request.method == 'POST':
+            origin = request.headers.get('origin')
+            origins = {f'https://{request.url.netloc}'}
+            if request.url.hostname in ('127.0.0.1', 'localhost', '::1'):
+                origins.add(str(request.base_url).rstrip('/'))
+            if request.headers.get('sec-fetch-site') in ('cross-site', 'same-site') or (origin and origin not in origins):
+                return Response(status_code=403, headers={'Cache-Control': 'no-store'})
+        response = await call_next(request)
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+    @app.get('/admin')
+    def shell():
+        return FileResponse(ROOT / 'index.html', headers={
+            'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY',
+            'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+            'Referrer-Policy': 'strict-origin-when-cross-origin',
+            'Content-Security-Policy': "default-src 'self'; script-src 'self' https://accounts.google.com; "
+            "style-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; "
+            "connect-src 'self' https://accounts.google.com; img-src 'self' blob: https://spring-queen-3987.kgilaitis.workers.dev; media-src 'self' blob:; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        })
+
+    @app.get('/admin/static/{name}')
+    def static(name: str):
+        if name not in ('admin.js', 'admin.css'):
+            raise HTTPException(404)
+        return FileResponse(ROOT / name, headers={'X-Content-Type-Options': 'nosniff'})
+
+    @app.post('/admin/api/challenge')
+    def challenge(response: Response):
+        client = os.getenv('GOOGLE_CLIENT_ID')
+        if not client or not allowed_subjects():
+            raise HTTPException(503, 'Administrator sign-in is unavailable')
+        nonce = secrets.token_hex(32)
+        with connection() as c:
+            c.execute('DELETE FROM arrow_admin_challenges187 WHERE expires<=now()')
+            c.execute('INSERT INTO arrow_admin_challenges187(digest) VALUES (%s)', (digest(nonce),))
+        response.headers['Cache-Control'] = 'no-store'
+        response.set_cookie('arrow_admin_nonce187', nonce, secure=True, httponly=True, samesite='strict',
+                            max_age=300, path='/admin/api')
+        return {'nonce': nonce, 'client': client}
+
+    @app.post('/admin/api/login')
+    def login(body: Login, response: Response, arrow_admin_nonce187: str = Cookie(default=''),
+              arrow_admin187: str = Cookie(default='')):
+        from google.oauth2 import id_token
+        from google.auth.transport.requests import Request as GoogleRequest
+        client = os.getenv('GOOGLE_CLIENT_ID')
+        if not client or not arrow_admin_nonce187:
+            raise HTTPException(401, 'Start administrator sign-in again')
+        try:
+            claims = id_token.verify_oauth2_token(body.credential, GoogleRequest(), client)
+        except Exception:
+            raise HTTPException(401, 'Invalid Google credential') from None
+        if claims.get('nonce') != arrow_admin_nonce187 or claims.get('sub') not in allowed_subjects():
+            raise HTTPException(403, 'Administrator access denied')
+        token = secrets.token_hex(32)
+        with connection() as c:
+            if not c.execute('DELETE FROM arrow_admin_challenges187 WHERE digest=%s AND expires>now() RETURNING digest',
+                             (digest(arrow_admin_nonce187),)).fetchone():
+                raise HTTPException(401, 'Sign-in expired')
+            row = c.execute('SELECT player_id FROM arrow_guest_accounts WHERE google_sub=%s', (claims['sub'],)).fetchone()
+            if not row:
+                raise HTTPException(403, 'Link your Google account in Arrow Legends first')
+            c.execute('DELETE FROM arrow_admin_sessions187 WHERE expires<=now() OR seen<=now()-interval \'15 minutes\' OR digest=%s',
+                      (digest(arrow_admin187),))
+            c.execute('INSERT INTO arrow_admin_sessions187(digest,player) VALUES (%s,%s)', (digest(token), row[0]))
+            audit(c, row[0], 'sign-in')
+        response.headers['Cache-Control'] = 'no-store'
+        response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite='strict', max_age=28800, path='/admin/api')
+        response.delete_cookie('arrow_admin_nonce187', path='/admin/api', secure=True, httponly=True, samesite='strict')
+        return {'player': str(row[0])}
+
+    @app.post('/admin/api/logout')
+    def logout(response: Response, arrow_admin187: str = Cookie(default='')):
+        with connection() as c:
+            actor = require_admin(c, arrow_admin187)
+            c.execute('DELETE FROM arrow_admin_sessions187 WHERE digest=%s', (digest(arrow_admin187),))
+            audit(c, actor, 'sign-out')
+        response.delete_cookie(COOKIE, path='/admin/api', secure=True, httponly=True, samesite='strict')
+        return {'ok': True}
+
+    @app.get('/admin/api/items')
+    def items(arrow_admin187: str = Cookie(default='')):
+        with connection() as c:
+            actor = require_admin(c, arrow_admin187)
+            now = datetime.now(timezone.utc)
+            return {'player': str(actor), 'categories': list(SLOTS), 'items': [
+                dict(card(id, details, now), revision=revision)
+                for id, details, revision in c.execute('SELECT id,details,revision FROM arrow_market_items187 ORDER BY id')
+            ]}
+
+    @app.post('/admin/api/items')
+    def edit(body: Edit, arrow_admin187: str = Cookie(default='')):
+        with connection() as c:
+            actor = require_admin(c, arrow_admin187)
+            id = body.id or secrets.token_hex(16)
+            item = body.item.model_dump(mode='json')
+            if body.item.media:
+                media = c.execute('SELECT mime FROM arrow_market_media187 WHERE id=%s', (body.item.media,)).fetchone()
+                if not media or (media[0] == 'audio/mpeg') != (SLOTS[body.item.category] == 'music'):
+                    raise HTTPException(400, 'Media does not match category')
+            previous = None
+            if body.id:
+                previous = c.execute('SELECT details,revision FROM arrow_market_items187 WHERE id=%s FOR UPDATE', (id,)).fetchone()
+                if not previous:
+                    raise HTTPException(404, 'Item not found')
+                if previous[1] != body.revision:
+                    raise HTTPException(409, 'Item changed. Reload the item before editing.')
+                if SLOTS[previous[0]['category']] != SLOTS[body.item.category]:
+                    raise HTTPException(400, 'Existing items must retain their equipment slot')
+                c.execute('UPDATE arrow_market_items187 SET details=%s,revision=revision+1 WHERE id=%s', (Jsonb(item), id))
+            else:
+                c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s)', (id, Jsonb(item)))
+            audit(c, actor, 'edit item' if previous else 'add item', id, previous[0] if previous else None, item)
+            return {'id': id}
+
+    @app.post('/admin/api/upload')
+    async def upload(request: Request, arrow_admin187: str = Cookie(default='')):
+        def authorize():
+            with connection() as c:
+                require_admin(c, arrow_admin187)
+
+        await run_in_threadpool(authorize)
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > MAX_MEDIA:
+                raise HTTPException(413, 'Media exceeds 8 MiB')
+
+        def store():
+            with connection() as c:
+                actor = require_admin(c, arrow_admin187)
+                mime, content = clean_media(bytes(raw), request.headers.get('content-type'))
+                id = hashlib.sha256(content).hexdigest()
+                c.execute('INSERT INTO arrow_market_media187 VALUES (%s,%s,%s) ON CONFLICT DO NOTHING', (id, mime, content))
+                audit(c, actor, 'upload media', id)
+                return {'id': id, 'mime': mime}
+
+        return await run_in_threadpool(store)
+
+    @app.get('/market187/media/{id}')
+    def media(id: str, request: Request):
+        if len(id) != 64:
+            raise HTTPException(404)
+        with connection() as c:
+            row = c.execute('SELECT mime,content FROM arrow_market_media187 WHERE id=%s', (id,)).fetchone()
+            if not row:
+                raise HTTPException(404)
+        mime, content = row[0], bytes(row[1])
+        headers = {
+            'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox",
+            'Cache-Control': 'public, max-age=31536000, immutable', 'Accept-Ranges': 'bytes',
+            'ETag': f'"{id}"',
+        }
+        if request.headers.get('if-none-match') == headers['ETag']:
+            return Response(status_code=304, headers=headers)
+        byte_range = request.headers.get('range')
+        if mime == 'audio/mpeg' and byte_range:
+            match = re.fullmatch(r'bytes=([0-9]{0,12})-([0-9]{0,12})', byte_range)
+            if match and any(match.groups()):
+                first, last = match.groups()
+                start = int(first) if first else max(0, len(content) - int(last))
+                end = min(int(last), len(content) - 1) if first and last else len(content) - 1
+                if start <= end:
+                    headers['Content-Range'] = f'bytes {start}-{end}/{len(content)}'
+                    return Response(content[start:end+1], status_code=206, media_type=mime, headers=headers)
+            headers['Content-Range'] = f'bytes */{len(content)}'
+            return Response(status_code=416, headers=headers)
+        return Response(content, media_type=mime, headers=headers)
+
+    @app.get('/admin/api/stats')
+    def stats(period: str = 'day', arrow_admin187: str = Cookie(default='')):
+        with connection() as c:
+            require_admin(c, arrow_admin187)
+            if period not in ('day', 'week', 'month', 'all'):
+                raise HTTPException(400, 'Invalid period')
+            start_period = period if period != 'all' else None
+            rows = c.execute("""
+                SELECT s.item,m.details->>'name',count(*),
+                    coalesce(sum(s.price) FILTER (WHERE s.currency='gold'),0),
+                    coalesce(sum(s.price) FILTER (WHERE s.currency='gems'),0)
+                FROM arrow_market_sales187 s JOIN arrow_market_items187 m ON s.item=m.id
+                WHERE s.purchased>=coalesce(date_trunc(%s,now(),'UTC'),'-infinity') GROUP BY 1,2 ORDER BY 3 DESC,1
+            """, (start_period,)).fetchall()
+            amount = c.execute("SELECT coalesce(sum(amount),0) FROM arrow_market_orders187 WHERE live AND paid>=coalesce(date_trunc(%s,now(),'UTC'),'-infinity')",
+                               (start_period,)).fetchone()[0]
+            return {'items': rows, 'purchases': sum(row[2] for row in rows),
+                    'gold': sum(row[3] for row in rows), 'gems': sum(row[4] for row in rows), 'revenue_pence': amount}
+
+    @app.get('/admin/api/activity')
+    def activity(before: int = 9223372036854775807, arrow_admin187: str = Cookie(default='')):
+        with connection() as c:
+            require_admin(c, arrow_admin187)
+            return c.execute('SELECT id,actor,action,item,previous,current,changed FROM arrow_market_activity187 WHERE id<%s ORDER BY id DESC LIMIT 100',
+                             (before,)).fetchall()
+
+    @app.get('/admin/api/players')
+    def players(after: int = 0, arrow_admin187: str = Cookie(default='')):
+        with connection() as c:
+            require_admin(c, arrow_admin187)
+            return c.execute("""
+                SELECT a.player_id::text,n.nickname,a.google_sub IS NOT NULL,
+                    coalesce(w.gold,0),coalesce(w.gems,0)
+                FROM arrow_guest_accounts a LEFT JOIN arrow_nicknames n ON n.player=a.player_id
+                LEFT JOIN arrow_wallet157 w ON w.player=a.player_id
+                WHERE a.player_id>%s ORDER BY a.player_id LIMIT 100
+            """, (after,)).fetchall()

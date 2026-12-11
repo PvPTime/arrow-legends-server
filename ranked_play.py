@@ -1,0 +1,223 @@
+"""Server-owned Solo Ranked boards and level-one hero rules."""
+import gzip
+import json
+from pathlib import Path
+from random import SystemRandom
+from time import monotonic
+
+from team import parse_puzzle
+
+RANDOM = SystemRandom()
+with gzip.open(Path(__file__).with_name('ranked_boards.json.gz'), 'rt') as source:
+    BOARDS = json.load(source)
+
+# Level-one abilities, in game hero order. A target may take multiple taps.
+SKILLS = (
+    (('burn', 1), ('release', 2), ('shield', 1), ('passive', 0)),
+    (('ice', 2), ('shield', 1), ('hint', 3), ('pass', 3)),
+    (('force', 1), ('hint', 5), ('guard_release', 4), ('release', 5)),
+    (('soul', 1), ('judgement', 2), ('shield', 1), ('immune', 5)),
+    (('heal', 1), ('force', 1), ('long_hint', 2), ('restore', 1)),
+    (('hint', 8), ('force', 1), ('reset', 1), ('release', 5)),
+    (('force', 2), ('blocked_hint', 5), ('guard_force', 2), ('force', 5)),
+    (('shield', 1), ('heal', 1), ('hint', 3), ('immune', 10)),
+    (('shield', 2), ('area', 2), ('long_hint', 3), ('area', 3)),
+    (('hint', 5), ('shield', 2), ('force', 1), ('life_release', 1)),
+)
+
+
+def new_board(room):
+    used = room.setdefault('rank_boards', set())
+    if len(used) == len(BOARDS):
+        used.clear()
+        used.add(room['rank_last_board'])
+    index = RANDOM.choice([i for i in range(len(BOARDS)) if i not in used])
+    used.add(index)
+    room['rank_last_board'] = index
+    paths = [dict(path) for path in BOARDS[index]['paths']]
+    # IDs and the Ultra selection vary independently of the layout.
+    RANDOM.shuffle(paths)
+    inner = next(path for path in paths if path.get('ultra'))
+    x, y = inner['cells'][0]
+    alternatives = [path for path in paths if path is not inner and
+                    sum(abs(a - b) for a, b in zip(path['cells'][0], (x, y))) <= 3 and
+                    all(2 <= a < BOARDS[index]['w']-2 and 2 <= b < BOARDS[index]['h']-2 for a,b in path['cells'])]
+    RANDOM.choice([inner, *alternatives])['ultra'] = True
+    if sum(bool(path.get('ultra')) for path in paths) > 1:
+        inner['ultra'] = False
+    return parse_puzzle(dict(BOARDS[index], paths=paths))
+
+
+class RankBoard:
+    def __init__(self, puzzle, blockers, hero):
+        self.paths = puzzle['paths']
+        self.blockers = blockers
+        self.hero = hero
+        self.alive = set(range(len(self.paths)))
+        self.lives = 3
+        self.shields = [0, 0, 0, 0]
+        self.used = [False] * 4
+        self.collisions = set()
+        self.red = set()
+        self.frozen = set()
+        self.ice_until = self.pass_until = self.immune_until = 0
+        self.soul = 0
+        self.escapes = 0
+        self.pending = None
+        self.sequence = 0
+        self.budget = 8.0
+        self.last_input = monotonic()
+
+    def blocker(self, arrow, now):
+        return next((other for other in self.blockers[arrow]
+                     if other in self.alive and not (now < self.ice_until and other in self.frozen)), None)
+
+    def safe(self, now):
+        return [arrow for arrow in sorted(self.alive) if self.blocker(arrow, now) is None]
+
+    def remove(self, arrow, now, escape=True):
+        self.alive.remove(arrow)
+        if not escape:
+            return
+        self.escapes += 1
+        if self.soul and self.escapes % 10 == 0:
+            self.soul -= 1
+            self.shields[0] += 1
+        if self.paths[arrow].get('ultra'):
+            self.release(4, now)
+
+    def release(self, count, now):
+        for _ in range(count):
+            safe = self.safe(now)
+            if not safe:
+                break
+            self.remove(safe[0], now)
+
+    def tap(self, arrow, now):
+        if self.pending:
+            mode, count, slot = self.pending
+            self.pending = (mode, count - 1, slot) if count > 1 and mode != 'area' else None
+            if mode == 'ice':
+                self.frozen.add(arrow)
+                self.ice_until = now + 10
+                return 'Arrow frozen', [arrow]
+            if mode == 'area':
+                x, y = self.paths[arrow]['cells'][0]
+                nearby = sorted(self.alive, key=lambda i: sum((a-b)**2 for a,b in zip(self.paths[i]['cells'][0], (x,y))))
+                for other in nearby[:count]:
+                    if other in self.alive:
+                        self.remove(other, now)
+            else:
+                self.remove(arrow, now, escape=mode not in ('burn', 'judgement'))
+            return 'Ability target confirmed', []
+
+        blocker = self.blocker(arrow, now)
+        if blocker is None or now < self.pass_until:
+            self.remove(arrow, now)
+            return 'Arrow released', []
+        self.red.add(arrow)
+        pair = (arrow, blocker)
+        if pair in self.collisions:
+            return 'Already blocked · no life lost', []
+        self.collisions.add(pair)
+        if now < self.immune_until:
+            return 'Protected from collision', []
+        for slot, remaining in enumerate(self.shields):
+            if remaining:
+                self.shields[slot] -= 1
+                return 'Shield absorbed the collision', []
+        self.lives -= 1
+        if not self.lives and self.hero == 0 and not self.used[3]:
+            self.lives = 1
+            self.used[3] = True
+            return 'Phoenix reborn with one life', []
+        return 'Collision · one life lost', []
+
+    def ability(self, slot, now):
+        if self.pending and (self.pending[2] == slot or self.pending[0] != 'judgement'):
+            self.pending = None
+            return 'Targeting cancelled', []
+        if self.pending or self.used[slot]:
+            return 'Ability unavailable', []
+        mode, count = SKILLS[self.hero][slot]
+        hints = []
+        if mode == 'passive':
+            return 'Rebirth activates automatically', []
+        if mode in ('burn', 'force', 'ice', 'judgement', 'area', 'guard_force'):
+            if mode == 'guard_force':
+                self.shields[slot] += 2
+                mode = 'force'
+            self.pending = (mode, count, slot)
+        elif mode in ('release', 'guard_release', 'life_release'):
+            if mode == 'guard_release':
+                self.shields[slot] += 1
+            if mode == 'life_release':
+                self.lives += 1
+            if mode == 'release' and slot != 3 and not self.safe(now):
+                return 'No clear arrows', []
+            self.release(count, now)
+        elif mode == 'shield':
+            self.shields[slot] += count
+        elif mode == 'soul':
+            self.soul = count
+            self.escapes = 0
+        elif mode == 'pass':
+            self.pass_until = now + count
+        elif mode == 'immune':
+            self.immune_until = now + count
+        elif mode == 'heal':
+            if self.lives >= 3:
+                return 'Lives already full', []
+            self.lives += 1
+        elif mode == 'restore':
+            self.lives = max(3, self.lives)
+            self.shields[slot] += count
+        elif mode == 'reset':
+            spent = next((i for i in range(2) if self.used[i]), None)
+            if spent is None:
+                return 'Use an ability first', []
+            self.used[spent] = False
+        else:
+            hints = self.safe(now)
+            if mode == 'blocked_hint':
+                hints = sorted(self.alive.difference(hints))
+            if mode == 'long_hint':
+                hints.sort(key=lambda i: -len(self.paths[i]['cells']))
+            hints = hints[:count]
+            if not hints:
+                return 'No eligible arrows', []
+        self.used[slot] = True
+        return ('Choose an arrow' if self.pending else 'Ability activated'), hints
+
+    def move(self, message, now):
+        seq = message.get('seq')
+        if type(seq) is not int or seq != self.sequence + 1 or not self.alive or not self.lives:
+            return None
+        self.sequence = seq
+        self.budget = min(8, self.budget + (now - self.last_input) * 12)
+        self.last_input = now
+        if self.budget < 1:
+            return 'Wait a moment before tapping again', []
+        self.budget -= 1
+        action, value = message.get('action'), message.get('value')
+        if action == 'cancel':
+            self.pending = None
+            return 'Targeting cancelled', []
+        if type(value) is int:
+            if action == 'arrow' and value in self.alive:
+                return self.tap(value, now)
+            if action == 'skill' and 0 <= value <= 3:
+                return self.ability(value, now)
+        return 'Move unavailable', []
+
+    def public(self, now):
+        return dict(hero=self.hero, alive=sorted(self.alive), left=len(self.alive),
+                    lives=self.lives, shield=sum(self.shields), immune=self.immune_until > now)
+
+    def snapshot(self, now, notice='', hints=()):
+        red = sorted(arrow for arrow in self.red & self.alive if self.blocker(arrow, now) is not None)
+        self.red.intersection_update(red)
+        return dict(self.public(now), type='rank_state', used=self.used[:], red=red, pending=self.pending,
+                    shield_sources=self.shields[:], frozen=sorted(self.frozen) if self.ice_until > now else [],
+                    ice=max(0, self.ice_until-now), bypass=max(0, self.pass_until-now),
+                    immunity=max(0, self.immune_until-now), notice=notice, hints=hints)

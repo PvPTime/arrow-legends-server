@@ -1,0 +1,116 @@
+"""Persistent catalogue and transactional purchases for both Marketplace clients."""
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
+
+from fastapi import HTTPException
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from psycopg.types.json import Jsonb
+
+SLOTS = {
+    'Hero skins': 'skin', 'Profile pictures': 'picture', 'Profile frames': 'frame',
+    'Menu backgrounds': 'menu', 'Battle backgrounds': 'environment', 'Animated backgrounds': 'menu',
+    'Music and soundtracks': 'music', 'Arrow skins': 'arrow', 'Arrow release effects': 'trail',
+    'Victory animations': 'victory', 'Titles': 'title', 'Seasonal cosmetics': 'seasonal',
+}
+LEGACY = (
+    ('golden_arrow', 'Golden Arrow', 'Arrow skins', 300, 'shop/golden_arrow.svg'),
+    ('frozen_arrow', 'Frozen Arrow', 'Arrow skins', 500, 'shop/frozen_arrow.svg'),
+    ('royal_frame', 'Royal Frame', 'Profile frames', 700, 'shop/royal_frame.svg'),
+    ('lightning_trail', 'Lightning Trail', 'Arrow release effects', 1000, 'abilities/volt-4.png'),
+    ('inferno_phoenix', 'Inferno Phoenix', 'Hero skins', 2000, 'heroes/phoenix.png'),
+    ('dark_anubis', 'Dark Anubis', 'Hero skins', 3000, 'heroes/anubis.png'),
+    ('victory_animation', 'Victory Animation', 'Victory animations', 4000, 'abilities/phoenix-4.png'),
+    ('eternal_skin', 'Eternal Legend Skin', 'Hero skins', 10000, 'heroes/seraphina.png'),
+    ('frost_hall', 'Frost Hall', 'Battle backgrounds', 250, None),
+    ('ember_hall', 'Ember Hall', 'Battle backgrounds', 400, None),
+    ('royal_dawn', 'Royal Dawn', 'Music and soundtracks', 200, None),
+    ('royal_twilight', 'Royal Twilight', 'Music and soundtracks', 350, None),
+)
+
+
+class Item(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default='', max_length=2000)
+    category: str
+    rarity: Literal['Common', 'Rare', 'Epic', 'Legendary'] = 'Common'
+    media: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
+    gold: int = Field(strict=True, ge=1, le=10000000)
+    gems: int | None = Field(default=None, strict=True, ge=1, le=10000000)
+    featured: bool = False
+    published: bool = False
+    release: AwareDatetime | None = None
+    expires: AwareDatetime | None = None
+    discount: int = Field(default=0, strict=True, ge=0, le=99)
+    discount_start: AwareDatetime | None = None
+    discount_end: AwareDatetime | None = None
+
+    @model_validator(mode='after')
+    def validate_schedule(self):
+        if self.category not in SLOTS:
+            raise ValueError('Unknown category')
+        if self.release and self.expires and self.release >= self.expires:
+            raise ValueError('Expiration must follow release')
+        if self.discount and (not self.discount_start or not self.discount_end or self.discount_start >= self.discount_end):
+            raise ValueError('A discount requires a valid start and end')
+        return self
+
+
+MIGRATION = Path(__file__).with_name('migrations') / '187_marketplace.sql'
+
+
+def migrate(c):
+    c.execute('SELECT pg_advisory_xact_lock(187001)')
+    c.execute(MIGRATION.read_text())
+    for id, name, category, gold, _ in LEGACY:
+        details = Item(name=name, category=category, gold=gold, gems=gold * 5, published=True, featured=True)
+        c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s) ON CONFLICT DO NOTHING',
+                  (id, Jsonb(details.model_dump(mode='json'))))
+
+
+def card(id, details, now):
+    item = Item.model_validate(details)
+    available = item.published and (not item.release or item.release <= now) and (not item.expires or now < item.expires)
+    discount = item.discount if item.discount and item.discount_start <= now < item.discount_end else 0
+    result = item.model_dump(mode='json')
+    result.update(id=id, slot=SLOTS[item.category], available=available,
+                  asset=next((row[4] for row in LEGACY if row[0] == id), None),
+                  gold_now=max(1, (item.gold * (100 - discount) + 99) // 100),
+                  gems_now=max(1, (item.gems * (100 - discount) + 99) // 100) if item.gems else None)
+    return result
+
+
+def catalogue(c, player):
+    now = datetime.now(timezone.utc)
+    items = []
+    for id, details, owned in c.execute("""
+        SELECT m.id,m.details,o.item IS NOT NULL FROM arrow_market_items187 m
+        LEFT JOIN arrow_owned157 o ON o.item=m.id AND o.player=%s
+        ORDER BY m.id
+    """, (player,)):
+        item = card(id, details, now)
+        if item['available'] or owned:
+            items.append(dict(item, owned=owned))
+    return items
+
+
+def buy(c, player, id, currency, expected=None):
+    if currency not in ('gold', 'gems'):
+        raise HTTPException(400, 'Invalid currency')
+    c.execute('SELECT player FROM arrow_wallet157 WHERE player=%s FOR UPDATE', (player,))
+    row = c.execute('SELECT details FROM arrow_market_items187 WHERE id=%s FOR SHARE', (id,)).fetchone()
+    item = card(id, row[0], datetime.now(timezone.utc)) if row else None
+    if c.execute('SELECT 1 FROM arrow_owned157 WHERE player=%s AND item=%s', (player, id)).fetchone():
+        raise HTTPException(409, 'Already owned')
+    if not item or not item['available'] or item[currency + '_now'] is None:
+        raise HTTPException(400, 'Item or currency unavailable')
+    price = item[currency + '_now']
+    if expected is not None and price != expected:
+        raise HTTPException(409, 'Price changed. Refresh the Marketplace before purchasing.')
+    if not c.execute(f'UPDATE arrow_wallet157 SET {currency}={currency}-%s WHERE player=%s AND {currency}>=%s RETURNING player',
+                     (price, player, price)).fetchone():
+        raise HTTPException(400, 'Insufficient balance')
+    c.execute('INSERT INTO arrow_owned157 VALUES (%s,%s)', (player, id))
+    c.execute('INSERT INTO arrow_market_sales187(player,item,currency,price) VALUES (%s,%s,%s,%s)',
+              (player, id, currency, price))

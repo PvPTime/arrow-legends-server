@@ -7,3 +7,5 @@ google-auth>=2,<3
 requests>=2,<3
 
 Pillow>=11,<13
+
+mutagen>=1.47,<2
