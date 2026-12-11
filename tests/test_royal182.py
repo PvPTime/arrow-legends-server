@@ -14,7 +14,7 @@ from team import Seat, TeamRoom
 
 class RoyalTests(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(app)
+        self.client = self.enterContext(TestClient(app))
         self.first = secrets.token_hex(32)
         self.second = secrets.token_hex(32)
         self.viewer = secrets.token_hex(32)
@@ -38,7 +38,7 @@ class RoyalTests(unittest.TestCase):
         self.assertEqual(self.royal(action='save', settings=settings).status_code, 400)
         with psycopg.connect(os.environ['DATABASE_URL']) as db:
             db.execute('UPDATE arrow_wallet157 SET gold=500,gems=17 WHERE player=%s', (self.owner,))
-        self.assertEqual(self.post('/ranked157', self.first, action='buy', item='royal_dawn', currency='gold').status_code, 200)
+        self.assertEqual(self.post('/ranked157', self.first, action='buy', item='royal_dawn', currency='gold', expected_price=200).status_code, 200)
         settings['presets'][4] = {'music': 'royal_dawn'}
         self.assertEqual(self.royal(action='save', settings=settings).status_code, 200)
         other = self.royal(self.second).json()
@@ -88,7 +88,8 @@ class RoyalTests(unittest.TestCase):
             claims = list(threads.map(lambda token: self.royal(token, action='claim', reward='first_win'),
                                       [self.first, self.second]))
         self.assertEqual([response.status_code for response in claims], [200, 200])
-        self.assertEqual(self.royal().json()['gold'], 75)
+        self.assertEqual(self.royal().json()['gold'], 0)
+        self.assertEqual(self.royal().json()['xp'], 175)
 
 class NormalAITest(unittest.IsolatedAsyncioTestCase):
     async def test_normal_ai_has_a_life_floor(self):

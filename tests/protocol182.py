@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+import psycopg
 import secrets
 import urllib.request
 import websockets
@@ -125,46 +127,77 @@ async def duo(tokens, difficulty):
         await host.close()
     print('PASS real party membership and synchronized two-bot play at', difficulty)
 
-async def one_on_one(tokens):
-    for auto in (False, True):
-        async with websockets.connect(WS, proxy=None) as host, websockets.connect(WS, proxy=None) as guest:
-            if auto:
-                await send(host,'find',token=tokens[0],hero=0)
-                await event(host,'searching')
-                await send(guest,'find',token=tokens[1],hero=1)
-                first, second = await asyncio.gather(event(host,'found'),event(guest,'found'))
-                assert first['host'] and not second['host']
-                await send(host,'accept')
-                await send(guest,'accept')
-                level = (await event(host,'auto_start'))['level']
-                await event(guest,'auto_start')
-            else:
-                await send(host,'create',token=tokens[0])
-                code = (await event(host,'room'))['code']
-                await send(guest,'join',token=tokens[1],code=code)
-                await event(host,'paired')
-                await event(guest,'paired')
-                level=25
-            for round_no in range(1,3 if auto else 2):
-                await send(host,'start',puzzle=PUZZLE,level=level)
-                await event(guest,'start')
-                await send(guest,'prepared')
-                await asyncio.gather(event(host,'ready_check'),event(guest,'ready_check'))
-                await send(host,'ready')
-                await send(guest,'ready')
-                await asyncio.gather(event(host,'go'),event(guest,'go'))
-                await send(host,'finish',success=True,round=round_no)
-                if auto and round_no==1:
-                    level=(await event(host,'next_round'))['level']
-                    await event(guest,'next_round')
-                else:
-                    for ws in (host, guest):
-                        assert (await event(ws,'result'))['winner']=='host'
-        assert post('/social',tokens[0])['history'][0]['result']=='Win'
-        if auto:
-            rank = post('/ranked157', tokens[0])
-            assert rank['wins'] == 1 and rank['rating'] > 1000 and rank['gems'] == 25, rank
-    print('PASS private and automatic 1v1, round readiness, and database match history')
+async def one_on_one(tokens, players):
+    from team import parse_puzzle
+    async with websockets.connect(WS, proxy=None) as host, websockets.connect(WS, proxy=None) as guest:
+        await send(host,'create',token=tokens[0])
+        code=(await event(host,'room'))['code']
+        await send(guest,'join',token=tokens[1],code=code)
+        await event(host,'paired')
+        await event(guest,'paired')
+        await send(host,'start',puzzle=PUZZLE,level=25)
+        await event(guest,'start')
+        await send(guest,'prepared')
+        await asyncio.gather(event(host,'ready_check'),event(guest,'ready_check'))
+        await send(host,'ready')
+        await send(guest,'ready')
+        await asyncio.gather(event(host,'go'),event(guest,'go'))
+        await send(host,'finish',success=True)
+        for ws in (host,guest):
+            assert (await event(ws,'result'))['winner']=='host'
+    with psycopg.connect(os.environ['DATABASE_URL']) as c:
+        for player in players[:2]:
+            c.execute('UPDATE arrow_guest_accounts SET google_sub=%s WHERE player_id=%s', (secrets.token_hex(20), player))
+    async with websockets.connect(WS, proxy=None) as host, websockets.connect(WS, proxy=None) as guest:
+        await send(host,'find',token=tokens[0],hero=0)
+        assert 'Refresh' in (await event(host,'error'))['message']
+        await send(host,'find',token=tokens[0],hero=0,rank_protocol=187)
+        await event(host,'searching')
+        await send(guest,'find',token=tokens[1],hero=1,rank_protocol=187)
+        assert (await event(host,'found'))['host']
+        assert not (await event(guest,'found'))['host']
+        await send(host,'accept')
+        await send(guest,'accept')
+        old_id = None
+        for round_number in (1,2):
+            first,second=await asyncio.gather(event(host,'rank_board'),event(guest,'rank_board'))
+            rank_id=first['rank_id']
+            assert first['round']==round_number and first['puzzle']==second['puzzle']
+            assert (first['hero'], second['hero'])==(0,1)
+            assert rank_id!=old_id
+            _, blockers=parse_puzzle(first['puzzle'])
+            initial=next(i for i, hits in enumerate(blockers) if not hits)
+            await send(host,'start',level=102,puzzle={'w':1,'h':1,'paths':[]})
+            await send(host,'ready',rank_id=rank_id)
+            await send(guest,'ready',rank_id=rank_id)
+            await asyncio.gather(event(host,'go'),event(guest,'go'))
+            # Legacy outcome messages, a stale round, and an out-of-order input are ignored.
+            await send(host,'progress',hero=0,alive=[],left=0,lives=99)
+            await send(host,'finish',round=round_number,success=True)
+            await send(host,'rank_move',rank_id=old_id or 'stale',seq=1,action='arrow',value=initial)
+            await send(host,'rank_move',rank_id=rank_id,seq=2,action='arrow',value=initial)
+            await send(host,'rank_move',rank_id=rank_id,seq=1,action='skill',value=2)
+            state=await event(host,'rank_state',seq=1)
+            assert state['left']==100 and state['lives']==3 and state['shield']==1
+            await send(host,'rank_move',rank_id=rank_id,seq=1,action='arrow',value=initial)
+            await send(guest,'rank_move',rank_id=rank_id,seq=1,action='arrow',value=initial)
+            ally=await event(guest,'rank_state',seq=1)
+            assert ally['left'] < 100
+            seq=1
+            while state['alive']:
+                alive=set(state['alive'])
+                arrow=next(i for i in sorted(alive) if not alive.intersection(blockers[i]))
+                seq+=1
+                await asyncio.sleep(.09)
+                await send(host,'rank_move',rank_id=rank_id,seq=seq,action='arrow',value=arrow)
+                state=await event(host,'rank_state',seq=seq)
+            old_id=rank_id
+        for ws in (host, guest):
+            assert (await event(ws,'result'))['winner']=='host'
+    rank=post('/ranked157', tokens[0])
+    assert rank['wins']==1 and rank['rating']>1000 and rank['gems']==25,rank
+    assert post('/social',tokens[0])['history'][0]['result']=='Win'
+    print('PASS private 1v1 and verified Solo Ranked, invalid messages, actual clear and reward settlement')
 
 async def main():
     tokens = [secrets.token_hex(32) for _ in range(4)]
@@ -183,6 +216,6 @@ async def main():
     await team_2v2(tokens)
     for difficulty in ('easy','normal','hard','expert'):
         await duo(tokens,difficulty)
-    await one_on_one(tokens)
+    await one_on_one(tokens, players)
 
 asyncio.run(main())
