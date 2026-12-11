@@ -5,6 +5,7 @@ import psycopg
 import secrets
 import urllib.request
 import websockets
+from ranked_play import BOARDS
 
 BASE = 'http://127.0.0.1:8765'
 WS = 'ws://127.0.0.1:8765/ws'
@@ -39,6 +40,7 @@ async def prepare(clients, loading, puzzle=PUZZLE):
     for ws in clients:
         m = await event(ws, 'puzzle')
         assert m['roundId'] == round_id and m['puzzle']['paths'][0]['cells'] == puzzle['paths'][0]['cells']
+        assert m['puzzle'].get('shape') == puzzle.get('shape')
         await event(ws, 'state', phase='ready')
     await send(host, 'ready', roundId=round_id)
     await send(host, 'ready', roundId=round_id)
@@ -108,7 +110,7 @@ async def duo(tokens, difficulty):
             await send(host, 'start')
             loading = await event(host, 'state', phase='loading')
             for n in (1,2):
-                round_id = await prepare([host,ally],loading)
+                round_id = await prepare([host,ally],loading, BOARDS[16*(n-1)])
                 async with asyncio.timeout(8):
                     while True:
                         tick = await event(host,'progress')
@@ -163,6 +165,7 @@ async def one_on_one(tokens, players):
             first,second=await asyncio.gather(event(host,'rank_board'),event(guest,'rank_board'))
             rank_id=first['rank_id']
             assert first['round']==round_number and first['puzzle']==second['puzzle']
+            assert first['puzzle']['shape'] in ('Tree','Castle','Galaxy')
             assert (first['hero'], second['hero'])==(0,1)
             assert rank_id!=old_id
             _, blockers=parse_puzzle(first['puzzle'])

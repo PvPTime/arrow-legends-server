@@ -1,22 +1,36 @@
 import unittest
 
 from ranked_play import BOARDS, RankBoard, new_board
+from team import parse_puzzle
 
 
 class RankedPlayTests(unittest.TestCase):
     def test_pool_has_solvable_dependency_first_boards(self):
-        self.assertEqual(len(BOARDS), 64)
+        self.assertEqual(len(BOARDS), 48)
+        for shape in ('Tree','Castle','Galaxy'):
+            self.assertEqual(sum(board['shape'] == shape for board in BOARDS), 16)
         room = {}
         for _ in BOARDS:
             puzzle, blockers = new_board(room)
+            self.assertIn(puzzle['shape'], ('Tree','Castle','Galaxy'))
             self.assertIn(sum(not hits for hits in blockers), [2, 3])
+            self.assertTrue(387 <= sum(map(len, blockers)) <= 499)
+            self.assertTrue(586 <= sum(len(path['cells']) for path in puzzle['paths']) <= 854)
             self.assertEqual(sum(path['ultra'] for path in puzzle['paths']), 1)
             pending = set(range(100))
+            depth = 0
             while pending:
                 ready = {i for i in pending if not pending.intersection(blockers[i])}
                 self.assertTrue(ready)
                 pending -= ready
-        self.assertEqual(len(room['rank_boards']), 64)
+                depth += 1
+            self.assertTrue(39 <= depth <= 78)
+        self.assertEqual(len(room['rank_boards']), 48)
+
+    def test_ranked_parser_rejects_unrecognized_shape_names(self):
+        raw = dict(BOARDS[0], shape='unknown')
+        clean, _ = parse_puzzle(raw)
+        self.assertNotIn('shape', clean)
 
     def setUp(self):
         self.board = RankBoard({'paths': [{'cells': [[i, 0]]} for i in range(8)]},
