@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 DIRECTIONS = {'R': (1, 0), 'L': (-1, 0), 'U': (0, -1), 'D': (0, 1)}
 AI_PROFILES = {
     'easy': (1.6, 2.6, .12),
-    'normal': (.95, 1.55, .075),
+    'normal': (1.65, 2.45, .07),
     'hard': (.54, .95, .035),
     'expert': (.29, .59, .012),
 }
@@ -215,7 +215,7 @@ class TeamRoom:
         risks = [(i, hit) for i, hit in hits.items() if hit is not None and (i, hit) not in seat.collisions]
         if risks and (not safe or random.random() < risk):
             seat.collisions.add(random.choice(risks))
-            seat.lives -= 1
+            seat.lives = max(int(self.difficulty == 'normal'), seat.lives - 1)
             if not seat.lives:
                 seat.status = 'eliminated'
             return
@@ -235,7 +235,7 @@ class TeamRoom:
                     seat.alive.remove(extra)
         if not seat.alive:
             seat.status = 'cleared'
-        elif not safe and not risks:
+        elif not safe and not risks and self.difficulty != 'normal':
             seat.status, seat.lives = 'eliminated', 0
 
     async def resolve(self, expired=False):

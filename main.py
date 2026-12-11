@@ -4,13 +4,13 @@ import json,secrets,time
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from ranked import award, install as install_ranked
 from team import install as install_team_routes
+from royal import install as install_royal
 app=FastAPI()
 rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V157 ready'}
-@app.websocket('/ws')
+def health(): return {'status':'Arrow Legends V182 ready'}
 def next_seed163(room):
     used=room.setdefault('used_seeds163',set())
     seed=secrets.randbelow(100000)+1
@@ -19,6 +19,7 @@ def next_seed163(room):
     used.add(seed)
     return seed
 
+@app.websocket('/ws')
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
     try:
@@ -429,3 +430,5 @@ def team_party_players(player):
 install_team_routes(app, lookup_player, can_pair, match_names154, team_party_players)
 
 install_ranked(app,lookup_player)
+
+install_royal(app, lookup_player, social_schema, blocked)

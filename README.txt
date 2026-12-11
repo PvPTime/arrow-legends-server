@@ -30,3 +30,15 @@ V121: Start targeted ability gestures anywhere on the player puzzle, including e
 V122: Guest accounts require the V122 Render server and DATABASE_URL. Existing progress remains local.
 
 V123: casual automatic matchmaking (fixed level 25), Google identity linking. Deploy server first. Keep DATABASE_URL. Set GOOGLE_CLIENT_ID to a Google OAuth Web application client ID with authorized JavaScript origin https://spring-queen-3987.kgilaitis.workers.dev. No client secret needed for Google Identity Services ID token flow. Existing guest credentials remain valid on linking. Google recovery rotates the linked account credential and invalidates its previous browser session; progress remains local. Private rooms remain available. Single server process queue; no ranked validation. Live testing required.
+
+V182 Royal Command Centre
+Deploy this server before updating the game. Keep the existing DATABASE_URL and
+GOOGLE_CLIENT_ID. The Royal endpoint applies migrations/182_royal.sql idempotently
+against the existing database. Accounts, wallet, ranked records and owned items
+keep their existing tables. The migration adds only Royal settings, reward
+claims and match-history indexes.
+
+Against a disposable PostgreSQL DATABASE_URL, install requirements.txt and
+httpx, then run: python -m unittest discover -s tests
+For protocol checks, start uvicorn server:app --port 8765 with the same database
+and run: python tests/protocol182.py
