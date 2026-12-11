@@ -64,7 +64,10 @@ def parse_puzzle(raw):
             if other is not None and other != i and other not in hits:
                 hits.append(other)
         blockers.append(hits)
-    return {'w': w, 'h': h, 'paths': clean}, blockers
+    puzzle = {'w': w, 'h': h, 'paths': clean}
+    if raw.get('shape') in ('Tree', 'Castle', 'Galaxy'):
+        puzzle['shape'] = raw['shape']
+    return puzzle, blockers
 
 
 @dataclass

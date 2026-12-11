@@ -31,7 +31,10 @@ def new_board(room):
     if len(used) == len(BOARDS):
         used.clear()
         used.add(room['rank_last_board'])
-    index = RANDOM.choice([i for i in range(len(BOARDS)) if i not in used])
+    last = room.get('rank_last_board')
+    remaining = [i for i in range(len(BOARDS)) if i not in used]
+    different_shape = [i for i in remaining if last is None or BOARDS[i]['shape'] != BOARDS[last]['shape']]
+    index = RANDOM.choice(different_shape or remaining)
     used.add(index)
     room['rank_last_board'] = index
     paths = [dict(path) for path in BOARDS[index]['paths']]
