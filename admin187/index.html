@@ -1,1 +1,21 @@
-
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Royal Marketplace Admin Centre</title>
+<link rel="stylesheet" href="/admin/static/admin.css">
+<script src="https://accounts.google.com/gsi/client" defer></script>
+<script src="/admin/static/admin.js" defer></script>
+</head>
+<body>
+<header><h1>Royal Marketplace Admin Centre</h1></header>
+<main>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="login" hidden><h2>Administrator sign-in</h2><button id="signIn">Continue with Google</button><div id="google"></div></section>
+<div id="workspace" hidden>
+<nav id="navigation" aria-label="Administration"></nav>
+<section id="view"></section>
+</div>
+</main>
+</body>
+</html>
