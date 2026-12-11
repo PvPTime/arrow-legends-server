@@ -81,7 +81,7 @@ async def socket(ws:WebSocket):
                     room['timeout'].cancel()
                     room['timeout']=asyncio.create_task(preparation_timeout(room))
                     await room['host'].send_json({'type':'auto_start','seed':room['seed'],'level':room['level']});await room['guest'].send_json({'type':'auto_start','seed':room['seed'],'level':room['level']})
-            elif t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000 and (not room.get('auto') or (m['level']==room['level'] and isinstance(m['puzzle'].get('paths'),list) and len(m['puzzle']['paths'])==60)): room['phase']='preparing';room['level']=m['level'];await other.send_json(m)
+            elif t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000 and (not room.get('auto') or m['level']==room['level']) and isinstance(m['puzzle'].get('paths'),list) and len(m['puzzle']['paths'])==100: room['phase']='preparing';room['level']=m['level'];await other.send_json(m)
             elif t=='prepared' and role=='guest' and phase=='preparing':
                 room['phase']='ready';room['ready']=set();room['deadline']=time.time()+30
                 if room.get('timeout'): room['timeout'].cancel()

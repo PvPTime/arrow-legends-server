@@ -31,7 +31,7 @@ def parse_puzzle(raw):
     if not isinstance(raw, dict):
         raise ValueError('Puzzle unavailable')
     w, h, paths = (raw.get(k) for k in ('w', 'h', 'paths'))
-    if not integer(w, 1, 512) or not integer(h, 1, 512) or not isinstance(paths, list) or not 1 <= len(paths) <= 450:
+    if not integer(w, 1, 512) or not integer(h, 1, 512) or not isinstance(paths, list) or len(paths) != 100:
         raise ValueError('Invalid puzzle dimensions')
     clean, occupied = [], {}
     for i, path in enumerate(paths):
