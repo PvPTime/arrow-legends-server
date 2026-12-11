@@ -11,6 +11,14 @@ assignments={}
 @app.get('/')
 def health(): return {'status':'Arrow Legends V157 ready'}
 @app.websocket('/ws')
+def next_seed163(room):
+    used=room.setdefault('used_seeds163',set())
+    seed=secrets.randbelow(100000)+1
+    while seed in used:
+        seed=secrets.randbelow(100000)+1
+    used.add(seed)
+    return seed
+
 async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
     try:
@@ -39,7 +47,7 @@ async def socket(ws:WebSocket):
                     pid,ph,pa=queue.pop(peer)
                     code=str(secrets.randbelow(900000)+100000)
                     while code in rooms: code=str(secrets.randbelow(900000)+100000)
-                    room={'host':peer,'guest':ws,'phase':'accepting','accept':set(),'players':[pid,player],'auto':True,'level':secrets.randbelow(102)+1,'score':{'host':0,'guest':0},'round':1};rooms[code]=room;role='guest'
+                    room={'host':peer,'guest':ws,'phase':'accepting','accept':set(),'players':[pid,player],'auto':True,'level':102,'score':{'host':0,'guest':0},'round':1};rooms[code]=room;role='guest'
                     assignments[peer]=(code,room,'host');assignments[ws]=(code,room,'guest')
                     names=await run_in_threadpool(match_names154,pid,player)
                     avatars=await run_in_threadpool(match_avatars156,pid,player)
@@ -69,10 +77,11 @@ async def socket(ws:WebSocket):
                     await sock.send_json({'type':'accept_status','host':'host' in room['accept'],'guest':'guest' in room['accept']})
                 if len(room['accept'])==2:
                     room['phase']='paired'
+                    room['seed']=next_seed163(room)
                     room['timeout'].cancel()
                     room['timeout']=asyncio.create_task(preparation_timeout(room))
-                    await room['host'].send_json({'type':'auto_start','level':room['level']});await room['guest'].send_json({'type':'auto_start','level':room['level']})
-            elif t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000 and (not room.get('auto') or m['level']==room['level']): room['phase']='preparing';room['level']=m['level'];await other.send_json(m)
+                    await room['host'].send_json({'type':'auto_start','seed':room['seed'],'level':room['level']});await room['guest'].send_json({'type':'auto_start','seed':room['seed'],'level':room['level']})
+            elif t=='start' and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and isinstance(m.get('level'),int) and 1<=m['level']<=5000 and (not room.get('auto') or (m['level']==room['level'] and isinstance(m['puzzle'].get('paths'),list) and len(m['puzzle']['paths'])==70)): room['phase']='preparing';room['level']=m['level'];await other.send_json(m)
             elif t=='prepared' and role=='guest' and phase=='preparing':
                 room['phase']='ready';room['ready']=set();room['deadline']=time.time()+30
                 if room.get('timeout'): room['timeout'].cancel()
@@ -95,9 +104,9 @@ async def socket(ws:WebSocket):
                 if room.get('auto'):
                     room['score'][winner]+=1
                     if room['score'][winner]<2:
-                        room['phase']='paired';room['round']+=1;room['level']=secrets.randbelow(102)+1
+                        room['phase']='paired';room['round']+=1;room['level']=102
                         room['timeout']=asyncio.create_task(preparation_timeout(room))
-                        event={'type':'next_round','winner':winner,'level':room['level'],'round':room['round'],'score':room['score']}
+                        event={'type':'next_round','seed':next_seed163(room),'winner':winner,'level':room['level'],'round':room['round'],'score':room['score']}
                         for peer in (room['host'],room['guest']): await peer.send_json(event)
                         continue
                 result={'type':'result','winner':winner,'score':room.get('score')};await run_in_threadpool(save_match,room,winner);await ws.send_json(result);await other.send_json(result)
@@ -105,11 +114,12 @@ async def socket(ws:WebSocket):
                 room['replay'].add(role)
                 if len(room['replay'])==2:
                     if room.get('auto'):
-                        room.update(unranked_replay=True,phase='paired',round=1,score={'host':0,'guest':0},level=secrets.randbelow(102)+1,match_id=secrets.token_hex(16));room['timeout']=asyncio.create_task(preparation_timeout(room))
-                        for peer in (room['host'],room['guest']): await peer.send_json({'type':'next_round','level':room['level'],'round':1,'score':room['score']})
+                        room.update(unranked_replay=True,phase='paired',round=1,score={'host':0,'guest':0},level=102,match_id=secrets.token_hex(16));room['timeout']=asyncio.create_task(preparation_timeout(room))
+                        event={'type':'next_round','seed':next_seed163(room),'level':room['level'],'round':1,'score':room['score']}
+                        for peer in (room['host'],room['guest']): await peer.send_json(event)
                         continue
                     room['phase']='playing';room['replay'].clear();room['started']=time.time();room['progress']={};room['match_id']=secrets.token_hex(16)
-                    event={'type':'replay_go','seed':secrets.randbits(32)}
+                    event={'type':'replay_go','seed':secrets.randbelow(100000)+1}
                     await room['host'].send_json(event);await room['guest'].send_json(event)
                 else: await ws.send_json({'type':'replay_wait'})
     except (WebSocketDisconnect,RuntimeError): pass
@@ -324,9 +334,9 @@ async def ready_timeout(room):
     if winner and room.get('auto'):
         room['score'][winner]+=1
         if room['score'][winner]<2:
-            room['phase']='paired';room['round']+=1;room['level']=secrets.randbelow(102)+1
+            room['phase']='paired';room['round']+=1;room['level']=102
             room['timeout']=asyncio.create_task(preparation_timeout(room))
-            event={'type':'next_round','winner':winner,'level':room['level'],'round':room['round'],'score':room['score'],'forfeit':True}
+            event={'type':'next_round','seed':next_seed163(room),'winner':winner,'level':room['level'],'round':room['round'],'score':room['score'],'forfeit':True}
             for peer in (room['host'],room['guest']):
                 try: await peer.send_json(event)
                 except Exception: pass

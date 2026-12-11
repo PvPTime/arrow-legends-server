@@ -125,7 +125,7 @@ class TeamRoom:
         await self.broadcast({
             'type': 'state', 'code': self.code, 'mode': self.mode,
             'difficulty': self.difficulty, 'phase': self.phase, 'round': self.round,
-            'roundId': self.round_id, 'score': self.score[:], 'level': self.level,
+            'roundId': self.round_id, 'score': self.score[:], 'level': self.level, 'seed': getattr(self, 'seed', None),
             'remaining': max(0, self.deadline - time.monotonic()),
             'ready': sorted(self.ready), 'rematch': sorted(self.replay),
             'winner': self.winner, 'lastWinner': self.last_winner, 'reason': self.reason,
@@ -134,7 +134,13 @@ class TeamRoom:
 
     async def prepare(self):
         self.phase = 'loading'
-        self.level = secrets.randbelow(102) + 1
+        self.level = 102
+        used = getattr(self, "used_seeds163", set())
+        self.seed = secrets.randbelow(100000) + 1
+        while self.seed in used:
+            self.seed = secrets.randbelow(100000) + 1
+        used.add(self.seed)
+        self.used_seeds163 = used
         self.round_id = secrets.token_hex(8)
         self.ready.clear()
         self.deadline = time.monotonic() + READY_SECONDS
