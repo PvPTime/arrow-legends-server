@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const statusLine = $('status');
 const view = $('view');
-const sections = ['Dashboard', 'Manage items', 'Add new item', 'Currency pricing', 'Discounts',
+const sections = ['Dashboard', 'Manage items', 'Deleted items', 'Add new item', 'Currency pricing', 'Discounts',
     'Scheduled releases', 'Limited editions', 'Sales statistics', 'Player accounts', 'Activity history', 'Security settings'];
 const game = 'https://spring-queen-3987.kgilaitis.workers.dev/';
 let objectUrl;
@@ -88,6 +88,13 @@ function local(date) {
     return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
+async function lifecycle(item, retired) {
+    if (!confirm(retired ? `Delete ${item.name} from the marketplace? Existing owners keep access.` : `Restore ${item.name} as unpublished?`)) return;
+    await api('item-lifecycle', {id: item.id, revision: item.revision, retired});
+    await show(retired ? 'Deleted items' : 'Manage items');
+    statusLine.textContent = retired ? 'Item deleted from sale. Owners retain access.' : 'Item restored. Publish it when ready.';
+}
+
 function editor(item = {}) {
     discardPreview();
     generation++;
@@ -170,6 +177,7 @@ function editor(item = {}) {
     });
     const save = node(buttons, 'button', 'Save item');
     save.type = 'submit';
+    if (item.id) action(buttons, 'Delete item', () => lifecycle(item, true)).className = 'danger';
     form.onsubmit = async event => {
         event.preventDefault();
         save.disabled = true;
@@ -258,12 +266,18 @@ async function show(section, cursor) {
     const filters = {'Discounts': 'discount', 'Scheduled releases': 'release', 'Limited editions': 'expires'};
     const filter = filters[section];
     if (filter) action(view, 'Manage all items', () => show('Manage items'));
-    for (const item of data.items.filter(item => !filter || item[filter])) {
+    for (const item of data.items.filter(item => Boolean(item.retired) === (section === 'Deleted items') && (!filter || item[filter]))) {
         const box = card(grid, item);
-        node(box, 'p', item.available ? 'On sale' : item.published ? 'Outside availability window' : 'Hidden');
+        node(box, 'p', item.retired ? 'Deleted — owners retain access' : item.available ? 'On sale' : item.published ? 'Outside availability window' : 'Hidden');
         if (item.release) node(box, 'p', 'Release: ' + new Date(item.release).toLocaleString());
         if (item.expires) node(box, 'p', 'Expires: ' + new Date(item.expires).toLocaleString());
-        action(box, section === 'Currency pricing' ? 'Edit prices' : 'Edit item', () => editor(item));
+        const controls = node(box, 'div');
+        controls.className = 'actions';
+        if (item.retired) action(controls, 'Restore item', () => lifecycle(item, false));
+        else {
+            action(controls, section === 'Currency pricing' ? 'Edit prices' : 'Edit item', () => editor(item));
+            action(controls, 'Delete item', () => lifecycle(item, true)).className = 'danger';
+        }
     }
     if (!grid.children.length) node(grid, 'p', 'No items in this section.');
 }

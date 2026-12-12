@@ -24,3 +24,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #google { width: 100%; min-height: 44px; margin: 1rem 0; }
 #google iframe { pointer-events: auto; }
 #signIn { margin-top: .5rem; }
+
+nav, .actions { gap: 12px; }
+.actions { margin-top: 20px; }
+button.danger { background: #782c36; color: #fff; border-color: #d77c86; }
+.actions .danger { margin-inline-start: 12px; }
+@media (max-width: 600px) { .actions .danger { margin-inline-start: 0; flex-basis: 100%; } }
