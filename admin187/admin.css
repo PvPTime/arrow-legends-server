@@ -20,3 +20,7 @@ img { width: min(100%, 22rem); max-height: 18rem; object-fit: contain; border-ra
 audio { width: min(100%, 24rem); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 [hidden] { display: none !important; }
+
+#google { width: 100%; min-height: 44px; margin: 1rem 0; }
+#google iframe { pointer-events: auto; }
+#signIn { margin-top: .5rem; }

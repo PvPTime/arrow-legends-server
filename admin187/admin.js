@@ -38,6 +38,7 @@ function signedOut() {
     $('login').hidden = false;
     $('workspace').hidden = true;
     view.replaceChildren();
+    prepareSignIn();
 }
 
 async function api(path, body, type = 'application/json', allowAnonymous = false) {
@@ -274,18 +275,33 @@ async function open() {
     await show(selected);
 }
 
-$('signIn').onclick = async () => {
-    statusLine.textContent = '';
+let preparing = false, signingIn = false, refreshTimer;
+async function prepareSignIn() {
+    if (preparing || signingIn || $('login').hidden) return;
+    preparing = true;
+    clearTimeout(refreshTimer);
+    $('signIn').hidden = true;
+    $('google').replaceChildren();
+    statusLine.textContent = 'Loading secure Google sign-in…';
     try {
         const {client, nonce} = await api('challenge', {}, undefined, true);
-        if (!window.google?.accounts?.id) throw Error('Google sign-in could not load.');
-        google.accounts.id.initialize({client_id: client, nonce, callback: async ({credential}) => {
-            try { await api('login', {credential}, undefined, true); await open(); }
-            catch (error) { statusLine.textContent = error.message; }
+        if (!window.google?.accounts?.id) throw Error('Google sign-in could not load. Check your connection and retry.');
+        google.accounts.id.initialize({client_id: client, nonce, ux_mode: 'popup', callback: async ({credential}) => {
+            if (signingIn) return;
+            signingIn = true;
+            clearTimeout(refreshTimer);
+            statusLine.textContent = 'Verifying administrator access…';
+            try { await api('login', {credential}, undefined, true); await open(); statusLine.textContent = ''; }
+            catch (error) { statusLine.textContent = error.message; $('signIn').hidden = false; }
+            finally { signingIn = false; }
         }});
-        $('google').replaceChildren();
-        google.accounts.id.renderButton($('google'), {theme: 'outline', size: 'large'});
-    } catch (error) { statusLine.textContent = error.message; }
-};
+        google.accounts.id.renderButton($('google'), {theme: 'outline', size: 'large', width: Math.min(320, Math.floor($('google').clientWidth))});
+        statusLine.textContent = '';
+        $('signIn').hidden = false;
+        refreshTimer = setTimeout(() => { if (!signingIn && !$('login').hidden) { $('google').replaceChildren(); statusLine.textContent = 'Sign-in expired. Tap Retry Google sign-in.'; } }, 285000);
+    } catch (error) { statusLine.textContent = error.message; $('signIn').hidden = false; }
+    finally { preparing = false; }
+}
+$('signIn').onclick = prepareSignIn;
 for (const section of sections) action($('navigation'), section, () => show(section));
 open().catch(() => signedOut());
