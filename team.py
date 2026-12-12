@@ -65,7 +65,7 @@ def parse_puzzle(raw):
                 hits.append(other)
         blockers.append(hits)
     puzzle = {'w': w, 'h': h, 'paths': clean}
-    if raw.get('shape') in ('Tree', 'Castle', 'Galaxy'):
+    if raw.get('shape') in ('Castle', 'Crescent moon', 'Diamond', 'Galaxy', 'Heart', 'Lighthouse', 'Lightning bolt', 'Maple leaf', 'Mountain range', 'Mushroom', 'Owl', 'Pagoda', 'Pyramid', 'Rocket', 'Sailboat', 'Saturn', 'Shield', 'Submarine', 'Train', 'Tree', 'Turtle', 'Whale'):
         puzzle['shape'] = raw['shape']
     return puzzle, blockers
 
