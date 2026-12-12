@@ -218,8 +218,8 @@ class RankBoard:
                     lives=self.lives, shield=sum(self.shields), immune=self.immune_until > now)
 
     def snapshot(self, now, notice='', hints=()):
-        red = sorted(arrow for arrow in self.red & self.alive if self.blocker(arrow, now) is not None)
-        self.red.intersection_update(red)
+        self.red.intersection_update(self.alive)
+        red = sorted(self.red)
         return dict(self.public(now), type='rank_state', used=self.used[:], red=red, pending=self.pending,
                     shield_sources=self.shields[:], frozen=sorted(self.frozen) if self.ice_until > now else [],
                     ice=max(0, self.ice_until-now), bypass=max(0, self.pass_until-now),
