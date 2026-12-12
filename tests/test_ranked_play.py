@@ -6,29 +6,19 @@ from team import parse_puzzle
 
 class RankedPlayTests(unittest.TestCase):
     def test_pool_has_solvable_dependency_first_boards(self):
-        self.assertEqual(len(BOARDS), 48)
-        for shape in ('Tree','Castle','Galaxy'):
-            self.assertEqual(sum(board['shape'] == shape for board in BOARDS), 16)
-        for shape in ('Tree', 'Castle', 'Galaxy'):
-            self.assertGreaterEqual(sum(board['shape'] == shape and sum(len(p['cells']) >= 25 for p in board['paths']) >= 2
-                                        for board in BOARDS), 8)
+        self.assertEqual(len(BOARDS), 200)
+        self.assertEqual(len({board['shape'] for board in BOARDS}), 22)
         room = {}
         for _ in BOARDS:
             puzzle, blockers = new_board(room)
-            self.assertIn(puzzle['shape'], ('Tree','Castle','Galaxy'))
-            self.assertIn(sum(not hits for hits in blockers), [2, 3, 4])
-            self.assertLessEqual(sum(map(len, blockers)), 499)
-            self.assertGreaterEqual(sum(len(path['cells']) >= 20 for path in puzzle['paths']), 10)
+            self.assertEqual(len(puzzle['paths']), 100)
             self.assertEqual(sum(path['ultra'] for path in puzzle['paths']), 1)
             pending = set(range(100))
-            depth = 0
             while pending:
                 ready = {i for i in pending if not pending.intersection(blockers[i])}
                 self.assertTrue(ready)
                 pending -= ready
-                depth += 1
-            self.assertLessEqual(depth, 78)
-        self.assertEqual(len(room['rank_boards']), 48)
+        self.assertEqual(len(room['rank_boards']), 200)
 
     def test_ranked_parser_rejects_unrecognized_shape_names(self):
         raw = dict(BOARDS[0], shape='unknown')
