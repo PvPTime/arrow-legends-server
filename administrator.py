@@ -8,7 +8,9 @@ import re
 import warnings
 
 from fastapi import Cookie, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
+from urllib.parse import urlencode
+import requests
 from PIL import Image, ImageSequence
 import psycopg
 from psycopg.types.json import Jsonb
@@ -176,6 +178,60 @@ def install(app):
         response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite='strict', max_age=28800, path='/admin/api')
         response.delete_cookie('arrow_admin_nonce187', path='/admin/api', secure=True, httponly=True, samesite='strict')
         return {'player': str(row[0])}
+
+    redirect_uri = 'https://arrow-legends-server.onrender.com/admin/oauth/callback'
+
+    @app.get('/admin/oauth/start')
+    def oauth_start():
+        client = os.getenv('GOOGLE_CLIENT_ID')
+        if not client or not os.getenv('GOOGLE_CLIENT_SECRET') or not allowed_subjects():
+            raise HTTPException(503, 'Administrator OAuth configuration is incomplete')
+        state = secrets.token_hex(32)
+        with connection() as c:
+            c.execute('DELETE FROM arrow_admin_challenges187 WHERE expires<=now()')
+            c.execute('INSERT INTO arrow_admin_challenges187(digest) VALUES (%s)', (digest(state),))
+        url = 'https://accounts.google.com/o/oauth2/v2/auth?' + urlencode({
+            'client_id': client, 'redirect_uri': redirect_uri, 'response_type': 'code',
+            'scope': 'openid email profile', 'state': state, 'nonce': state,
+            'prompt': 'select_account'})
+        response = RedirectResponse(url, status_code=303, headers={'Cache-Control': 'no-store'})
+        response.set_cookie('arrow_admin_oauth_state', state, secure=True, httponly=True,
+                            samesite='lax', max_age=300, path='/admin/oauth/callback')
+        return response
+
+    @app.get('/admin/oauth/callback')
+    def oauth_callback(code: str = '', state: str = '', error: str = '',
+                       arrow_admin_oauth_state: str = Cookie(default='')):
+        if error or not code or not state or not secrets.compare_digest(state, arrow_admin_oauth_state):
+            raise HTTPException(400, 'Sign-in cancelled or expired. Return to /admin and try again.')
+        with connection() as c:
+            if not c.execute('DELETE FROM arrow_admin_challenges187 WHERE digest=%s AND expires>now() RETURNING digest',
+                             (digest(state),)).fetchone():
+                raise HTTPException(401, 'Sign-in expired. Return to /admin.')
+        try:
+            from google.oauth2 import id_token
+            from google.auth.transport.requests import Request as GoogleRequest
+            client = os.environ['GOOGLE_CLIENT_ID']
+            result = requests.post('https://oauth2.googleapis.com/token', data={
+                'code': code, 'client_id': client, 'client_secret': os.environ['GOOGLE_CLIENT_SECRET'],
+                'redirect_uri': redirect_uri, 'grant_type': 'authorization_code'}, timeout=15)
+            result.raise_for_status()
+            claims = id_token.verify_oauth2_token(result.json()['id_token'], GoogleRequest(), client)
+        except Exception:
+            raise HTTPException(401, 'Google token exchange failed. Check server OAuth configuration and retry.') from None
+        if claims.get('nonce') != state or claims.get('sub') not in allowed_subjects():
+            raise HTTPException(403, 'Administrator access denied')
+        token = secrets.token_hex(32)
+        with connection() as c:
+            row = c.execute('SELECT player_id FROM arrow_guest_accounts WHERE google_sub=%s', (claims['sub'],)).fetchone()
+            if not row:
+                raise HTTPException(403, 'Link your Google account in Arrow Legends first')
+            c.execute('INSERT INTO arrow_admin_sessions187(digest,player) VALUES (%s,%s)', (digest(token), row[0]))
+            audit(c, row[0], 'sign-in')
+        response = RedirectResponse('/admin', status_code=303, headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
+        response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite='strict', max_age=28800, path='/admin/api')
+        response.delete_cookie('arrow_admin_oauth_state', path='/admin/oauth/callback', secure=True, httponly=True, samesite='lax')
+        return response
 
     @app.post('/admin/api/logout')
     def logout(response: Response, arrow_admin187: str = Cookie(default='')):
