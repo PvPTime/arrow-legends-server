@@ -9,6 +9,9 @@ class RankedPlayTests(unittest.TestCase):
         self.assertEqual(len(BOARDS), 48)
         for shape in ('Tree','Castle','Galaxy'):
             self.assertEqual(sum(board['shape'] == shape for board in BOARDS), 16)
+        for shape in ('Tree', 'Castle', 'Galaxy'):
+            self.assertEqual(sum(board['shape'] == shape and sum(len(p['cells']) >= 25 for p in board['paths']) == 2
+                                 for board in BOARDS), 8)
         room = {}
         for _ in BOARDS:
             puzzle, blockers = new_board(room)
