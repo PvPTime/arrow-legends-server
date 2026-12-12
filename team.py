@@ -27,11 +27,11 @@ def integer(value, low, high):
     return type(value) is int and low <= value <= high
 
 
-def parse_puzzle(raw):
+def parse_puzzle(raw, expected=100):
     if not isinstance(raw, dict):
         raise ValueError('Puzzle unavailable')
     w, h, paths = (raw.get(k) for k in ('w', 'h', 'paths'))
-    if not integer(w, 1, 512) or not integer(h, 1, 512) or not isinstance(paths, list) or len(paths) != 100:
+    if not integer(w, 1, 512) or not integer(h, 1, 512) or not isinstance(paths, list) or len(paths) != expected:
         raise ValueError('Invalid puzzle dimensions')
     clean, occupied = [], {}
     for i, path in enumerate(paths):

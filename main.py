@@ -1,3 +1,4 @@
+import intelligence, team189
 import asyncio
 from starlette.concurrency import run_in_threadpool
 import json,secrets,time
@@ -15,7 +16,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V187.5 ready'}
+def health(): return {'status':'Arrow Legends V189 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -25,7 +26,7 @@ async def prepare_rank_round(room, winner=None, replay=False):
                     match_id=secrets.token_hex(16), rank_participated=set(), rank_cleared=set())
     puzzle, blockers = new_board(room)
     room['rank_id'] = secrets.token_hex(12)
-    room['boards'] = {role: RankBoard(puzzle, blockers, hero) for role, hero in room['heroes'].items()}
+    room['boards'] = {role: intelligence.MeasuredBoard(puzzle, blockers, hero) for role, hero in room['heroes'].items()}
     room.update(phase='ready', ready=set(), deadline=time.time()+30)
     room['timeout'] = asyncio.create_task(ready_timeout(room))
     event = dict(type='rank_board', level=room['level'], round=room['round'], score=room['score'],
@@ -36,6 +37,9 @@ async def prepare_rank_round(room, winner=None, replay=False):
 
 
 async def finish_round(room, winner, forfeit=False):
+    if room.get('auto') and winner and not forfeit and room.get('boards'):
+        for seat,board in room['boards'].items():
+            room.setdefault('analytics',{}).setdefault(seat,[]).append(board.summary(time.time()-room['started']))
     room.update(phase='finished', replay=set())
     if room.get('auto') and winner:
         room['score'][winner] += 1
@@ -149,6 +153,8 @@ async def socket(ws:WebSocket):
                 outcome=board.move(m,now)
                 if outcome is None:
                     continue
+                rival='guest' if role=='host' else 'host'
+                board.compare(len(room['boards'][rival].alive))
                 notice,hints=outcome
                 if len(board.alive)<100:
                     room.setdefault('rank_participated',set()).add(role)
@@ -318,6 +324,9 @@ def save_match(room,winner):
         with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as c:
             social_schema(c);c.execute('INSERT INTO arrow_matches(id,host,guest,winner,level,duration,details) VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb) ON CONFLICT DO NOTHING',(room['match_id'],a,b,winner,room.get('level'),max(0,int(time.time()-room['started'])),json.dumps(room.get('progress',{}))))
             award(c,room,winner)
+            if room.get('analytics') and not room.get('abandoned') and c.execute('SELECT 1 FROM arrow_rank_events157 WHERE id=%s',(room['match_id'],)).fetchone():
+                for role,p in zip(('host','guest'),(a,b)):
+                    intelligence.record(c,p,'Solo',room['match_id'],room['heroes'][role],role==winner,room['analytics'][role])
     except Exception:
         import logging;logging.exception('Match history write failed')
 class SocialRequest(BaseModel):
@@ -482,6 +491,10 @@ def migrate187():
         ranked_schema(conn)
         migrate_royal(conn)
         migrate_market(conn)
+        intelligence.migrate(conn)
 
 install_admin(app)
 install_payments(app, lookup_player)
+intelligence.install(app, lookup_player)
+team189.install(app, lookup_player, team_party_players, can_pair)
+intelligence.practice(app,lookup_player)
