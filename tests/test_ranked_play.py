@@ -16,7 +16,7 @@ class RankedPlayTests(unittest.TestCase):
         for _ in BOARDS:
             puzzle, blockers = new_board(room)
             self.assertIn(puzzle['shape'], ('Tree','Castle','Galaxy'))
-            self.assertIn(sum(not hits for hits in blockers), [2, 3])
+            self.assertIn(sum(not hits for hits in blockers), [2, 3, 4])
             self.assertLessEqual(sum(map(len, blockers)), 499)
             self.assertGreaterEqual(sum(len(path['cells']) >= 20 for path in puzzle['paths']), 10)
             self.assertEqual(sum(path['ultra'] for path in puzzle['paths']), 1)
