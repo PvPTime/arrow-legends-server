@@ -165,7 +165,7 @@ async def one_on_one(tokens, players):
             first,second=await asyncio.gather(event(host,'rank_board'),event(guest,'rank_board'))
             rank_id=first['rank_id']
             assert first['round']==round_number and first['puzzle']==second['puzzle']
-            assert first['puzzle']['shape'] in ('Tree','Castle','Galaxy')
+            assert first['puzzle']['shape'] in {b['shape'] for b in BOARDS}
             assert (first['hero'], second['hero'])==(0,1)
             assert rank_id!=old_id
             _, blockers=parse_puzzle(first['puzzle'])
