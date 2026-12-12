@@ -16,7 +16,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V189 ready'}
+def health(): return {'status':'Arrow Legends V190 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():

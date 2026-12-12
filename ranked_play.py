@@ -56,6 +56,7 @@ class RankBoard:
         self.paths = puzzle['paths']
         self.blockers = blockers
         self.hero = hero
+        self.ranked190 = True
         self.alive = set(range(len(self.paths)))
         self.lives = 3
         self.shields = [0, 0, 0, 0]
@@ -143,6 +144,8 @@ class RankBoard:
         if self.pending or self.used[slot]:
             return 'Ability unavailable', []
         mode, count = SKILLS[self.hero][slot]
+        if self.ranked190 and self.hero == 7 and slot == 3:
+            mode, count = "force", 3
         hints = []
         if mode == 'passive':
             return 'Rebirth activates automatically', []

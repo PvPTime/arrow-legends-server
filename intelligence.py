@@ -213,6 +213,7 @@ def practice(app,lookup):
                 RETURNING extract(epoch from now()-started)""",(p,q.ticket,digest)).fetchone()
             if not row or not 1<=row[0]<=3600:raise HTTPException(409)
             b=MeasuredBoard(puzzle,blocks,q.hero)
+            b.ranked190=False
             b.last_input=0
             prev=0
             for seq,(ms,action,value) in enumerate(q.moves,1):
