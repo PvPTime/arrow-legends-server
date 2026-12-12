@@ -99,6 +99,11 @@ class Edit(BaseModel):
     item: Item
 
 
+class Lifecycle(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
+    revision: int = Field(ge=0)
+    retired: bool
+
 def install(app):
     @app.middleware('http')
     async def admin_headers(request, call_next):
@@ -262,6 +267,8 @@ def install(app):
                 media = c.execute('SELECT mime FROM arrow_market_media187 WHERE id=%s', (body.item.media,)).fetchone()
                 if not media or (media[0] == 'audio/mpeg') != (SLOTS[body.item.category] == 'music'):
                     raise HTTPException(400, 'Media does not match category')
+            if body.item.retired:
+                raise HTTPException(400, 'Use the lifecycle action')
             previous = None
             if body.id:
                 previous = c.execute('SELECT details,revision FROM arrow_market_items187 WHERE id=%s FOR UPDATE', (id,)).fetchone()
@@ -269,6 +276,8 @@ def install(app):
                     raise HTTPException(404, 'Item not found')
                 if previous[1] != body.revision:
                     raise HTTPException(409, 'Item changed. Reload the item before editing.')
+                if previous[0].get('retired'):
+                    raise HTTPException(409, 'Restore this item before editing')
                 if SLOTS[previous[0]['category']] != SLOTS[body.item.category]:
                     raise HTTPException(400, 'Existing items must retain their equipment slot')
                 c.execute('UPDATE arrow_market_items187 SET details=%s,revision=revision+1 WHERE id=%s', (Jsonb(item), id))
@@ -276,6 +285,23 @@ def install(app):
                 c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s)', (id, Jsonb(item)))
             audit(c, actor, 'edit item' if previous else 'add item', id, previous[0] if previous else None, item)
             return {'id': id}
+
+    @app.post('/admin/api/item-lifecycle')
+    def lifecycle(body: Lifecycle, arrow_admin187: str = Cookie(default='')):
+        with connection() as c:
+            actor = require_admin(c, arrow_admin187)
+            row = c.execute('SELECT details,revision FROM arrow_market_items187 WHERE id=%s FOR UPDATE', (body.id,)).fetchone()
+            if not row:
+                raise HTTPException(404, 'Item not found')
+            old, revision = row
+            if revision != body.revision:
+                raise HTTPException(409, 'Item changed. Reload before continuing.')
+            if bool(old.get('retired')) == body.retired:
+                return {'ok': True}
+            new = dict(old, retired=body.retired, published=False)
+            c.execute('UPDATE arrow_market_items187 SET details=%s,revision=revision+1 WHERE id=%s', (Jsonb(new), body.id))
+            audit(c, actor, 'delete item' if body.retired else 'restore item', body.id, old, new)
+            return {'ok': True}
 
     @app.post('/admin/api/upload')
     async def upload(request: Request, arrow_admin187: str = Cookie(default='')):

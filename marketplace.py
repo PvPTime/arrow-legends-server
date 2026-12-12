@@ -40,6 +40,7 @@ class Item(BaseModel):
     gems: int | None = Field(default=None, strict=True, ge=1, le=10000000)
     featured: bool = False
     published: bool = False
+    retired: bool = False
     release: AwareDatetime | None = None
     expires: AwareDatetime | None = None
     discount: int = Field(default=0, strict=True, ge=0, le=99)
@@ -71,7 +72,7 @@ def migrate(c):
 
 def card(id, details, now):
     item = Item.model_validate(details)
-    available = item.published and (not item.release or item.release <= now) and (not item.expires or now < item.expires)
+    available = not item.retired and item.published and (not item.release or item.release <= now) and (not item.expires or now < item.expires)
     discount = item.discount if item.discount and item.discount_start <= now < item.discount_end else 0
     result = item.model_dump(mode='json')
     result.update(id=id, slot=SLOTS[item.category], available=available,
