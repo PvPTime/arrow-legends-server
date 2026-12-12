@@ -4,7 +4,8 @@ from pathlib import Path
 import os
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from typing import Annotated
 import psycopg
 from psycopg.types.json import Jsonb
 
@@ -22,6 +23,9 @@ class Settings(BaseModel):
     graphics: str = Field(default='high', pattern='^(high|low)$')
     equipped: dict[str, str] = Field(default_factory=dict, max_length=12)
     presets: list[dict[str, str]] = Field(default_factory=lambda: [{} for _ in range(5)], min_length=5, max_length=5)
+
+    preset_names: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]] = Field(default_factory=lambda: [f"Preset {i+1}" for i in range(5)], min_length=5, max_length=5)
+    active_preset: int | None = Field(default=None, ge=0, le=4, strict=True)
 
 
 class Request(BaseModel):
@@ -106,6 +110,13 @@ def install(app, lookup, is_blocked):
                 for loadout in [body.settings.equipped, *body.settings.presets]:
                     validate_equipment(loadout, owned, market)
                 settings = body.settings
+                # Older clients omit metadata; retain names and active selection.
+                if 'preset_names' not in settings.model_fields_set:
+                    settings.preset_names = Settings.model_validate(stored).preset_names
+                if 'active_preset' not in settings.model_fields_set:
+                    settings.active_preset = Settings.model_validate(stored).active_preset
+                if settings.active_preset is not None and settings.presets[settings.active_preset] != settings.equipped:
+                    settings.active_preset = None
                 revision += 1
                 connection.execute('UPDATE arrow_royal182 SET revision=%s, settings=%s WHERE player=%s',
                                    (revision, Jsonb(settings.model_dump()), player))
