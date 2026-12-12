@@ -121,7 +121,7 @@ def install(app):
             'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
             'Referrer-Policy': 'strict-origin-when-cross-origin',
             'Content-Security-Policy': "default-src 'self'; script-src 'self' https://accounts.google.com; "
-            "style-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; "
+            "style-src 'self' 'unsafe-inline' https://accounts.google.com; frame-src https://accounts.google.com; "
             "connect-src 'self' https://accounts.google.com; img-src 'self' blob: https://spring-queen-3987.kgilaitis.workers.dev; media-src 'self' blob:; "
             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         })
