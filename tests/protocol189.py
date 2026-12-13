@@ -35,13 +35,15 @@ async def play():
         assert [x['seat']//2 for x in boards]==[0,0,1,1]
         assert all(x['round']==number and x['puzzle']==boards[0]['puzzle'] for x in boards)
         rid=boards[0]['rank_id']
-        _,blocks=parse_puzzle(boards[0]['puzzle'])
+        count=len(boards[0]['puzzle']['paths'])
+        assert count in (100,230)
+        _,blocks=parse_puzzle(boards[0]['puzzle'], count)
         for ws in clients:
             await ws.send(json.dumps(dict(type='ready',rank_id=rid)))
         async def run(i,ws):
             while not (await read(ws,'status'))['playing']:pass
             await ws.send(json.dumps(dict(type='finish',success=True,rank_id=rid)))
-            alive=set(range(100))
+            alive=set(range(count))
             seq=0
             while alive:
                 seq+=1

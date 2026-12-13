@@ -165,10 +165,12 @@ async def one_on_one(tokens, players):
             first,second=await asyncio.gather(event(host,'rank_board'),event(guest,'rank_board'))
             rank_id=first['rank_id']
             assert first['round']==round_number and first['puzzle']==second['puzzle']
-            assert first['puzzle']['shape'] in {b['shape'] for b in BOARDS}
+            assert first['puzzle']['shape'] in {b['shape'] for b in BOARDS} | {'Arrow Legends'}
             assert (first['hero'], second['hero'])==(0,1)
             assert rank_id!=old_id
-            _, blockers=parse_puzzle(first['puzzle'])
+            count=len(first['puzzle']['paths'])
+            assert count in (100,230)
+            _, blockers=parse_puzzle(first['puzzle'], count)
             initial=next(i for i, hits in enumerate(blockers) if not hits)
             await send(host,'start',level=102,puzzle={'w':1,'h':1,'paths':[]})
             await send(host,'ready',rank_id=rank_id)
@@ -181,11 +183,11 @@ async def one_on_one(tokens, players):
             await send(host,'rank_move',rank_id=rank_id,seq=2,action='arrow',value=initial)
             await send(host,'rank_move',rank_id=rank_id,seq=1,action='skill',value=2)
             state=await event(host,'rank_state',seq=1)
-            assert state['left']==100 and state['lives']==3 and state['shield']==1
+            assert state['left']==count and state['lives']==3 and state['shield']==1
             await send(host,'rank_move',rank_id=rank_id,seq=1,action='arrow',value=initial)
             await send(guest,'rank_move',rank_id=rank_id,seq=1,action='arrow',value=initial)
             ally=await event(guest,'rank_state',seq=1)
-            assert ally['left'] < 100
+            assert ally['left'] < count
             seq=1
             while state['alive']:
                 alive=set(state['alive'])
