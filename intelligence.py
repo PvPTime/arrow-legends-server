@@ -192,13 +192,18 @@ def practice(app,lookup):
     from team import parse_puzzle
     approved=set(Path(__file__).with_name('practice189.sha256').read_text().splitlines())
     approved.update(Path(__file__).with_name('legends197.sha256').read_text().splitlines())
+    approved.update(Path(__file__).with_name('shapes198.sha256').read_text().splitlines())
     @app.post('/practice189')
     def submit(q:Practice):
         p=lookup(q.token)
         if not p:raise HTTPException(401)
         if len(str(q.board))>130000:raise HTTPException(422)
         try:
-            puzzle,blocks=parse_puzzle(q.board,(230 if len(q.board.get('paths',[]))==230 else 80) if q.mode=='Battle AI' else 100)
+            expected=100
+            if q.mode=='Battle AI':
+                expected=len(q.board.get('paths',[]))
+                if expected not in (80,230,250):raise ValueError('Unknown practice size')
+            puzzle,blocks=parse_puzzle(q.board,expected)
         except (TypeError,ValueError):raise HTTPException(422)
         layout=[puzzle['w'],puzzle['h'],[[path['dir'],path['cells'],path['ultra']] for path in puzzle['paths']]]
         signature=hashlib.sha256(json.dumps(layout,separators=(',',':')).encode()).hexdigest()
