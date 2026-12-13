@@ -79,6 +79,7 @@ class Accounts(unittest.TestCase):
         self.assertFalse(settle(key,self.ids,heroes,stats,0))
         for _ in range(4):self.assertTrue(settle(secrets.token_hex(16),self.ids,heroes,stats,0))
         self.assertFalse(settle(secrets.token_hex(16),self.ids,heroes,stats,0))
+        self.assertEqual(self.post('/mastery202')['xp'],{'1':500})
         self.assertEqual(self.post('/ranked157'),before)
         profile=self.post('/profile189')
         self.assertEqual(profile['Team']['me'][2:5],[5,0,None])
@@ -96,6 +97,7 @@ class Accounts(unittest.TestCase):
         with connect() as c:
             for p in self.ids:c.execute('UPDATE arrow_guest_accounts SET google_sub=%s WHERE player_id=%s',(secrets.token_hex(20),p))
         self.assertTrue(settle(secrets.token_hex(16),self.ids,{}, {},None,[self.ids[0]]))
+        self.assertEqual(self.post('/mastery202')['xp'],{})
         self.assertEqual(self.post('/profile189')['Team']['me'][1:4],[984,0,1])
         for token in self.tokens[1:]:
             self.assertEqual(self.post('/profile189',token=token)['Team']['me'][1:4],[1000,0,0])

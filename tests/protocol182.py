@@ -200,6 +200,8 @@ async def one_on_one(tokens, players):
         for ws in (host, guest):
             result=await event(ws,'result')
             assert result['winner']=='host' and result['score']=={'host':1,'guest':0}
+    assert post('/mastery202',tokens[0])['xp']=={'0':100}
+    assert post('/mastery202',tokens[1])['xp']=={'1':50}
     rank=post('/ranked157', tokens[0])
     assert rank['wins']==1 and rank['rating']>1000 and rank['gems']==25,rank
     assert post('/social',tokens[0])['history'][0]['result']=='Win'

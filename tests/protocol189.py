@@ -18,6 +18,7 @@ async def play():
     ids=[str(post(i,'account/guest')['player_id']) for i in range(4)]
     with psycopg.connect(os.environ['DATABASE_URL']) as c:
         for t,p in zip(tokens,ids):c.execute('UPDATE arrow_guest_accounts SET google_sub=%s WHERE player_id=%s',(t,p))
+        c.execute("INSERT INTO arrow_xp202 VALUES (%s,0,63000)",(ids[0],))
     post(0,'social',action='request',target=ids[1])
     post(1,'social',action='accept',target=ids[0])
     post(0,'party',action='invite',target=ids[1])
@@ -32,6 +33,7 @@ async def play():
         await read(ws,'queued')
     for number in (1,):
         boards=[await read(ws,'board') for ws in clients]
+        assert [x["xp"] for x in boards]==[63000,0,0,0]
         assert [x['seat']//2 for x in boards]==[0,0,1,1]
         assert all(x['round']==number and x['puzzle']==boards[0]['puzzle'] for x in boards)
         rid=boards[0]['rank_id']
@@ -45,6 +47,11 @@ async def play():
             await ws.send(json.dumps(dict(type='finish',success=True,rank_id=rid)))
             alive=set(range(count))
             seq=0
+            if i==0:
+                seq=1
+                await ws.send(json.dumps(dict(type="rank_move",seq=seq,rank_id=rid,action="skill",value=2)))
+                state=await read(ws,"rank_state")
+                assert state["shield"]==5 and state["xp"]==63000
             while alive:
                 seq+=1
                 arrow=next(x for x in alive if not alive.intersection(blocks[x]))
@@ -58,6 +65,7 @@ async def play():
     for i,ws in enumerate(clients):
         result=await read(ws,'end')
         assert result['rated'] and result['score']==[1,0],result
+        assert post(i,'mastery202')['xp']=={str(i):63100 if i==0 else 100 if i<2 else 50}
         profile=post(i,'profile189')
         assert profile['Team']['me'][2:4]==([1,0] if i<2 else [0,1])
         assert profile['Solo']['me'][2:4]==[0,0]
