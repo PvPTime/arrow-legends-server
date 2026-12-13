@@ -1,4 +1,4 @@
-"""Unrated two-human parties. One process owns the sockets and authoritative boards."""
+"""Unrated one- or two-human parties. One process owns the sockets and authoritative boards."""
 import asyncio, json, random, secrets, zipfile, logging
 from time import monotonic as clock
 from pathlib import Path
@@ -9,7 +9,7 @@ import mastery202
 
 catalog=zipfile.ZipFile(Path(__file__).with_name('practice203.dat'))
 groups={k:[n for n in catalog.namelist() if n.startswith(k)] for k in ('new','story')}
-bots=('bot1','bot2')
+bots=('ally','bot1','bot2')
 
 def board(kind,pool):
     if kind=='legends':return ranked_board(pool)
@@ -42,6 +42,10 @@ class Party:
         self.ai=m.get('bots')
         if (self.kind not in ('story','new','legends') or self.diff not in AI_PROFILES or self.diff=='easy'
             or not isinstance(self.ai,list) or len(self.ai)!=2 or not all(integer(k,0,9) for k in self.ai)):raise ValueError
+        self.humans=1 if m.get('solo') is True else 2
+        if self.humans==1:
+            if not integer(m.get('ally'),0,9):raise ValueError
+            self.ai=[m['ally'],*self.ai]
         self.people=[]
         self.sockets={}
         self.missing={}
@@ -72,9 +76,9 @@ class Party:
         self.rid=secrets.token_hex(12)
         self.boards=[RankBoard(self.puzzle,blocks,h) for h in [self.heroes[p] for p in self.people]+self.ai]
         for b,a in zip(self.boards,profiles):mastery202.equip(b,a)
-        for i,b in enumerate(self.boards[2:]):
+        for i,b in enumerate(self.boards[self.humans:],self.humans):
             b.xp=dict(normal=6500,hard=27500,expert=63000)[self.diff]
-            b.name=self.diff.title()+' AI '+str(i+1)
+            b.name='AI teammate' if i==1 else self.diff.title()+' AI '+str(i-1)
         self.phase='ready'
         self.ready=set()
         self.times={}
@@ -92,8 +96,8 @@ class Party:
         if self.phase=='end':await self.send(p,**self.result)
 
     async def status(self):
-        states=[dict(b.public(clock()),ai=i>=2,offline=p in self.missing,ready=i>=2 or p in self.ready)
-                for i,(b,p) in enumerate(zip(self.boards,self.people+list(bots)))]
+        states=[dict(b.public(clock()),ai=i>=self.humans,offline=p in self.missing,ready=i>=self.humans or p in self.ready)
+                for i,(b,p) in enumerate(zip(self.boards,self.people+list(bots[self.humans-1:])))]
         await self.broadcast(type='status',states=states,playing=self.phase=='play',remaining=max(0,int(self.deadline-clock())))
 
     async def end(self,side,message):
@@ -107,7 +111,7 @@ class Party:
         now=clock()
         result=b.move(m,now)
         if not result:return
-        if i<2:await self.send(self.people[i],**b.snapshot(now,*result),seq=b.sequence)
+        if i<self.humans:await self.send(self.people[i],**b.snapshot(now,*result),seq=b.sequence)
         if not b.alive and b.lives:self.times[i]=now
         await self.status()
         win=winner(self.boards,self.times)
@@ -136,15 +140,15 @@ class Party:
             await self.broadcast(type='error',message='Party closed by a player')
         elif self.phase=='ready' and op=='ready':
             self.ready.add(p)
-            if len(self.ready)==2 and not self.missing:
+            if len(self.ready)==self.humans and not self.missing:
                 self.phase='play'
-                self.next={2:clock()+1,3:clock()+1.2}
+                self.next={i:clock()+random.uniform(1,1.2) for i in range(self.humans,4)}
                 self.deadline=clock()+900
             await self.status()
         elif self.phase=='play' and op=='rank_move':await self.move(self.people.index(p),m)
         elif self.phase=='end' and op=='rematch':
             self.votes.add(p)
-            if len(self.votes)==2 and not self.missing:await self.setup()
+            if len(self.votes)==self.humans and not self.missing:await self.setup()
 
     async def tick(self):
         refresh=0
@@ -158,7 +162,7 @@ class Party:
                         self.phase='closed'
                         await self.broadcast(type='error',message='Party expired or player disconnected')
                 elif self.phase=='play':
-                    for i in (2,3):
+                    for i in random.sample(range(self.humans,4),4-self.humans):
                         if self.phase=='play' and now>=self.next[i]:await self.step(i)
                 if self.phase in ('play','ready') and now>=refresh:
                     await self.status()
@@ -197,7 +201,7 @@ def install(app,lookup,compatible):
                 elif p in active:raise ValueError
                 elif code:
                     room=rooms.get(code)
-                    if not room or room.phase!='lobby' or len(room.people)!=1 or not await asyncio.to_thread(compatible,p,room.people[0]):raise ValueError
+                    if not room or room.humans!=2 or room.phase!='lobby' or len(room.people)!=1 or not await asyncio.to_thread(compatible,p,room.people[0]):raise ValueError
                 else:
                     code=secrets.token_hex(5).upper()
                     while code in rooms:code=secrets.token_hex(5).upper()
@@ -216,12 +220,12 @@ def install(app,lookup,compatible):
                     active[p]=room
                     room.sockets[p]=ws
                     room.missing.pop(p,None)
-                    if len(room.people)==1:await room.send(p,type='invite',code=code)
+                    if len(room.people)<room.humans:await room.send(p,type='invite',code=code)
                     elif room.phase=='lobby':await room.setup()
                     else:
                         await room.load(p)
-                        if room.phase=='ready' and len(room.ready)==2:await room.handle(p,dict(type='ready',rank_id=room.rid))
-                        elif room.phase=='end' and len(room.votes)==2:await room.setup()
+                        if room.phase=='ready' and len(room.ready)==room.humans:await room.handle(p,dict(type='ready',rank_id=room.rid))
+                        elif room.phase=='end' and len(room.votes)==room.humans:await room.setup()
                         elif room.phase!='end':await room.status()
             while True:
                 m=await ws.receive_json()
