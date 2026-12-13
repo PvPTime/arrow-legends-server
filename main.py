@@ -10,13 +10,13 @@ from ranked import schema as ranked_schema
 from marketplace import migrate as migrate_market
 from administrator import install as install_admin
 from payments import install as install_payments
-from ranked_play import RankBoard, new_board
+from ranked_play import RankBoard, ranked_board
 app=FastAPI()
 rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V190 ready'}
+def health(): return {'status':'Arrow Legends V197 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -24,7 +24,7 @@ async def prepare_rank_round(room, winner=None, replay=False):
     if replay:
         room.update(unranked_replay=True, round=1, score={'host': 0, 'guest': 0},
                     match_id=secrets.token_hex(16), rank_participated=set(), rank_cleared=set())
-    puzzle, blockers = new_board(room)
+    puzzle, blockers = ranked_board(room)
     room['rank_id'] = secrets.token_hex(12)
     room['boards'] = {role: intelligence.MeasuredBoard(puzzle, blockers, hero) for role, hero in room['heroes'].items()}
     room.update(phase='ready', ready=set(), deadline=time.time()+30)
@@ -156,7 +156,7 @@ async def socket(ws:WebSocket):
                 rival='guest' if role=='host' else 'host'
                 board.compare(len(room['boards'][rival].alive))
                 notice,hints=outcome
-                if len(board.alive)<100:
+                if len(board.alive)<len(board.paths):
                     room.setdefault('rank_participated',set()).add(role)
                 status=board.public(now)
                 room['progress'][role]={key:status[key] for key in ('hero','left','lives')}

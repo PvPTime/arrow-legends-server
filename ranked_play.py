@@ -227,3 +227,31 @@ class RankBoard:
                     shield_sources=self.shields[:], frozen=sorted(self.frozen) if self.ice_until > now else [],
                     ice=max(0, self.ice_until-now), bypass=max(0, self.pass_until-now),
                     immunity=max(0, self.immune_until-now), notice=notice, hints=hints)
+
+
+# One indexed read per round. Only the server chooses the layout and Ultra.
+from zipfile import ZipFile
+LEGENDS = ZipFile(Path(__file__).with_name('legends197.dat'))
+if len(LEGENDS.namelist()) != 5000:
+    raise RuntimeError('Incomplete Arrow Legends collection')
+
+
+def legends_board(index):
+    seed, rows = json.loads(LEGENDS.read(str(index)))
+    paths = [dict(dir=d, cells=c, ultra=u) for d, c, u in rows]
+    puzzle, blocks = parse_puzzle(dict(w=38, h=44, paths=paths), 230)
+    puzzle.update(shape='Arrow Legends', seed=seed)
+    return puzzle, blocks
+
+
+def ranked_board(room):
+    if RANDOM.randrange(4):
+        return new_board(room)
+    deck = room.setdefault('legends_deck', [])
+    if not deck:
+        deck.extend(range(5000))
+        RANDOM.shuffle(deck)
+        if deck[-1] == room.get('last_legends'):
+            deck[0], deck[-1] = deck[-1], deck[0]
+    room['last_legends'] = deck.pop()
+    return legends_board(room['last_legends'])

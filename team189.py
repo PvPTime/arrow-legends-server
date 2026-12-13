@@ -3,7 +3,7 @@ import asyncio, secrets, logging
 from itertools import combinations
 from time import monotonic as clock
 from fastapi import WebSocket, WebSocketDisconnect
-from ranked_play import new_board
+from ranked_play import ranked_board
 from intelligence import MeasuredBoard,settle
 
 class Series:
@@ -23,7 +23,7 @@ class Series:
         self.setup()
 
     def setup(self):
-        self.puzzle,blocks=new_board(self.pool)
+        self.puzzle,blocks=ranked_board(self.pool)
         self.boards={p:MeasuredBoard(self.puzzle,blocks,self.heroes[p]) for p in self.players}
         self.ready=set()
         self.playing=False
