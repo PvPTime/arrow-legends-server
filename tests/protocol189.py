@@ -30,13 +30,13 @@ async def play():
         clients.append(ws)
         await ws.send(json.dumps(dict(token=t,hero=i,party=i<2)))
         await read(ws,'queued')
-    for number in (1,2):
+    for number in (1,):
         boards=[await read(ws,'board') for ws in clients]
         assert [x['seat']//2 for x in boards]==[0,0,1,1]
         assert all(x['round']==number and x['puzzle']==boards[0]['puzzle'] for x in boards)
         rid=boards[0]['rank_id']
         count=len(boards[0]['puzzle']['paths'])
-        assert count in (100,230)
+        assert count == 230 and boards[0]['puzzle']['shape']=='Arrow Legends'
         _,blocks=parse_puzzle(boards[0]['puzzle'], count)
         for ws in clients:
             await ws.send(json.dumps(dict(type='ready',rank_id=rid)))
@@ -57,11 +57,11 @@ async def play():
         await asyncio.gather(*(run(i,w) for i,w in enumerate(clients)))
     for i,ws in enumerate(clients):
         result=await read(ws,'end')
-        assert result['rated'] and result['score']==[2,0],result
+        assert result['rated'] and result['score']==[1,0],result
         profile=post(i,'profile189')
         assert profile['Team']['me'][2:4]==([1,0] if i<2 else [0,1])
         assert profile['Solo']['me'][2:4]==[0,0]
         assert len(profile['history'])==1
         await ws.close()
-    print('PASS invited duo, two random players, full series, independent ratings and history')
+    print('PASS invited duo, two random players, best of one, independent ratings and history')
 asyncio.run(play())

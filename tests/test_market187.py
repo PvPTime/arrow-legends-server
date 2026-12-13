@@ -168,7 +168,7 @@ class MarketplaceTests(unittest.TestCase):
         with connection() as c:
             c.execute('UPDATE arrow_guest_accounts SET google_sub=%s WHERE player_id=%s', (self.sub + '2', other))
         room = dict(players=[self.owner, other], auto=True, rank_verified=True, level=102, started=time.time() - 50,
-                    match_id=secrets.token_hex(16), score={'host':2,'guest':0}, rank_cleared={'host'},
+                    match_id=secrets.token_hex(16), score={'host':1,'guest':0}, rank_cleared={'host'},
                     rank_participated={'host','guest'})
         save_match(room, 'host')
         save_match(room, 'host')
@@ -182,7 +182,7 @@ class MarketplaceTests(unittest.TestCase):
         with connection() as c:
             c.execute('UPDATE arrow_guest_accounts SET google_sub=%s WHERE player_id=%s', (self.sub + 'repeat', other))
         completed = dict(players=[self.owner, other], auto=True, rank_verified=True, level=102,
-                         started=time.time()-40, score={'host': 2, 'guest': 0}, rank_cleared={'host'},
+                         started=time.time()-40, score={'host': 1, 'guest': 0}, rank_cleared={'host'},
                          rank_participated={'host', 'guest'})
 
         def settle(**overrides):

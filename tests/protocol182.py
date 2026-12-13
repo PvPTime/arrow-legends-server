@@ -161,15 +161,15 @@ async def one_on_one(tokens, players):
         await send(host,'accept')
         await send(guest,'accept')
         old_id = None
-        for round_number in (1,2):
+        for round_number in (1,):
             first,second=await asyncio.gather(event(host,'rank_board'),event(guest,'rank_board'))
             rank_id=first['rank_id']
             assert first['round']==round_number and first['puzzle']==second['puzzle']
-            assert first['puzzle']['shape'] in {b['shape'] for b in BOARDS} | {'Arrow Legends'}
+            assert first['puzzle']['shape']=='Arrow Legends'
             assert (first['hero'], second['hero'])==(0,1)
             assert rank_id!=old_id
             count=len(first['puzzle']['paths'])
-            assert count in (100,230)
+            assert count == 230
             _, blockers=parse_puzzle(first['puzzle'], count)
             initial=next(i for i, hits in enumerate(blockers) if not hits)
             await send(host,'start',level=102,puzzle={'w':1,'h':1,'paths':[]})
@@ -198,7 +198,8 @@ async def one_on_one(tokens, players):
                 state=await event(host,'rank_state',seq=seq)
             old_id=rank_id
         for ws in (host, guest):
-            assert (await event(ws,'result'))['winner']=='host'
+            result=await event(ws,'result')
+            assert result['winner']=='host' and result['score']=={'host':1,'guest':0}
     rank=post('/ranked157', tokens[0])
     assert rank['wins']==1 and rank['rating']>1000 and rank['gems']==25,rank
     assert post('/social',tokens[0])['history'][0]['result']=='Win'
