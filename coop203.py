@@ -1,0 +1,240 @@
+"""Unrated two-human parties. One process owns the sockets and authoritative boards."""
+import asyncio, json, random, secrets, zipfile, logging
+from time import monotonic as clock
+from pathlib import Path
+from fastapi import WebSocket, WebSocketDisconnect
+from team import parse_puzzle, AI_PROFILES, integer
+from ranked_play import RankBoard, ranked_board
+import mastery202
+
+catalog=zipfile.ZipFile(Path(__file__).with_name('practice203.dat'))
+groups={k:[n for n in catalog.namelist() if n.startswith(k)] for k in ('new','story')}
+bots=('bot1','bot2')
+
+def board(kind,pool):
+    if kind=='legends':return ranked_board(pool)
+    deck=pool.setdefault(kind,[])
+    if not deck:
+        deck.extend(groups[kind])
+        random.shuffle(deck)
+    level,seed,w,h,rows=json.loads(catalog.read(deck.pop()))
+    paths=[dict(dir=d,cells=c,ultra=u,shapeColor=color) for d,c,u,color in rows]
+    puzzle,blocks=parse_puzzle(dict(w=w,h=h,paths=paths),80)
+    puzzle.update(shape='New Shapes' if kind=='new' else 'Story Shapes',seed=seed,storyLevel=level)
+    return puzzle,blocks
+
+def winner(boards,times):
+    # A lone finisher must beat the other side's first finisher.
+    live=[[i for i in pair if boards[i].lives] for pair in ((0,1),(2,3))]
+    if not live[0]:return 1
+    if not live[1]:return 0
+    for side,pair in enumerate(live):
+        if all(i in times for i in pair):
+            if len(pair)==2:return side
+            other=min((times.get(i,float('inf')) for i in live[1-side]))
+            return side if times[pair[0]]<other else 1-side
+
+class Party:
+    def __init__(self,code,m):
+        self.code=code
+        self.kind=m.get('kind')
+        self.diff=m.get('difficulty')
+        self.ai=m.get('bots')
+        if (self.kind not in ('story','new','legends') or self.diff not in AI_PROFILES or self.diff=='easy'
+            or not isinstance(self.ai,list) or len(self.ai)!=2 or not all(integer(k,0,9) for k in self.ai)):raise ValueError
+        self.people=[]
+        self.sockets={}
+        self.missing={}
+        self.heroes={}
+        self.pool={}
+        self.lock=asyncio.Lock()
+        self.phase='lobby'
+        self.deadline=clock()+600
+        self.rid=secrets.token_hex(12)
+
+    def drop(self,p,ws):
+        if self.sockets.get(p) is ws:
+            self.sockets[p]=None
+            self.missing[p]=clock()+30
+
+    async def send(self,p,**data):
+        ws=self.sockets[p]
+        if ws:
+            try:await asyncio.wait_for(ws.send_json(dict(data,rank_id=self.rid)),2)
+            except (RuntimeError,OSError,WebSocketDisconnect,asyncio.TimeoutError):self.drop(p,ws)
+
+    async def broadcast(self,**data):
+        await asyncio.gather(*(self.send(p,**data) for p in self.people))
+
+    async def setup(self):
+        profiles=await asyncio.to_thread(mastery202.read,self.people)
+        self.puzzle,blocks=board(self.kind,self.pool)
+        self.rid=secrets.token_hex(12)
+        self.boards=[RankBoard(self.puzzle,blocks,h) for h in [self.heroes[p] for p in self.people]+self.ai]
+        for b,a in zip(self.boards,profiles):mastery202.equip(b,a)
+        for i,b in enumerate(self.boards[2:]):
+            b.xp=dict(normal=6500,hard=27500,expert=63000)[self.diff]
+            b.name=self.diff.title()+' AI '+str(i+1)
+        self.phase='ready'
+        self.ready=set()
+        self.times={}
+        self.deadline=clock()+120
+        self.votes=set()
+        for p in self.people:await self.load(p)
+        await self.status()
+
+    async def load(self,p):
+        i=self.people.index(p)
+        b=self.boards[i]
+        await self.send(p,type='board',seat=i,puzzle=self.puzzle,hero=b.hero,xp=b.xp,round=1,score=[0,0],
+                        difficulty=self.diff,code=self.code)
+        if b.sequence:await self.send(p,**b.snapshot(clock()),seq=b.sequence)
+        if self.phase=='end':await self.send(p,**self.result)
+
+    async def status(self):
+        states=[dict(b.public(clock()),ai=i>=2,offline=p in self.missing,ready=i>=2 or p in self.ready)
+                for i,(b,p) in enumerate(zip(self.boards,self.people+list(bots)))]
+        await self.broadcast(type='status',states=states,playing=self.phase=='play',remaining=max(0,int(self.deadline-clock())))
+
+    async def end(self,side,message):
+        self.phase='end'
+        self.deadline=clock()+90
+        self.result=dict(type='end',winner=side,message=message,rated=False,score=[int(side==0),int(side==1)])
+        await self.broadcast(**self.result)
+
+    async def move(self,i,m):
+        b=self.boards[i]
+        now=clock()
+        result=b.move(m,now)
+        if not result:return
+        if i<2:await self.send(self.people[i],**b.snapshot(now,*result),seq=b.sequence)
+        if not b.alive and b.lives:self.times[i]=now
+        await self.status()
+        win=winner(self.boards,self.times)
+        if win is not None:await self.end(win,'Match complete')
+
+    async def step(self,i):
+        b=self.boards[i]
+        if not b.alive or not b.lives:return
+        low,high,error=AI_PROFILES[self.diff]
+        self.next[i]=clock()+random.uniform(low,high)
+        safe=b.safe(clock())
+        blocked=list(b.alive.difference(safe,b.red))
+        slots=[j for j in range(4) if not b.used[j] and not (b.hero==0 and j==3)]
+        action='arrow'
+        if b.pending:value=random.choice(blocked or list(b.alive))
+        elif slots and random.random()<.18:action,value='skill',random.choice(slots)
+        elif blocked and random.random()<error:value=random.choice(blocked)
+        else:value=random.choice(safe or list(b.alive))
+        await self.move(i,dict(seq=b.sequence+1,action=action,value=value))
+
+    async def handle(self,p,m):
+        if m.get('rank_id')!=self.rid:return
+        op=m.get('type')
+        if op=='leave':
+            self.phase='closed'
+            await self.broadcast(type='error',message='Party closed by a player')
+        elif self.phase=='ready' and op=='ready':
+            self.ready.add(p)
+            if len(self.ready)==2 and not self.missing:
+                self.phase='play'
+                self.next={2:clock()+1,3:clock()+1.2}
+                self.deadline=clock()+900
+            await self.status()
+        elif self.phase=='play' and op=='rank_move':await self.move(self.people.index(p),m)
+        elif self.phase=='end' and op=='rematch':
+            self.votes.add(p)
+            if len(self.votes)==2 and not self.missing:await self.setup()
+
+    async def tick(self):
+        refresh=0
+        while self.phase!='closed':
+            await asyncio.sleep(.1)
+            async with self.lock:
+                now=clock()
+                if any(t<=now for t in self.missing.values()) or now>=self.deadline:
+                    if self.phase=='play' and not self.missing:await self.end(None,'Time expired')
+                    else:
+                        self.phase='closed'
+                        await self.broadcast(type='error',message='Party expired or player disconnected')
+                elif self.phase=='play':
+                    for i in (2,3):
+                        if self.phase=='play' and now>=self.next[i]:await self.step(i)
+                if self.phase in ('play','ready') and now>=refresh:
+                    await self.status()
+                    refresh=now+1
+
+def install(app,lookup,compatible):
+    rooms={}
+    active={}
+    gate=asyncio.Lock()
+    async def monitor(room):
+        try:await room.tick()
+        except Exception:logging.exception('Coop room failed')
+        finally:
+            async with gate:
+                rooms.pop(room.code,None)
+                for p,ws in room.sockets.items():
+                    if active.get(p) is room:active.pop(p)
+                    if ws:
+                        try:await ws.close()
+                        except Exception:pass
+
+    @app.websocket('/coop203')
+    async def endpoint(ws:WebSocket):
+        await ws.accept()
+        room=p=None
+        try:
+            m=await asyncio.wait_for(ws.receive_json(),15)
+            if not isinstance(m,dict):raise ValueError
+            p=await asyncio.to_thread(lookup,m.get('token'))
+            if not p or not integer(m.get('hero'),0,9):raise ValueError
+            async with gate:
+                code=str(m.get('code','')).upper()
+                if m.get('resume'):
+                    room=active.get(p)
+                    if not room or room.code!=code:raise ValueError
+                elif p in active:raise ValueError
+                elif code:
+                    room=rooms.get(code)
+                    if not room or room.phase!='lobby' or len(room.people)!=1 or not await asyncio.to_thread(compatible,p,room.people[0]):raise ValueError
+                else:
+                    code=secrets.token_hex(5).upper()
+                    while code in rooms:code=secrets.token_hex(5).upper()
+                    room=rooms[code]=Party(code,m)
+                    asyncio.create_task(monitor(room))
+                async with room.lock:
+                    if room.phase=='closed':raise ValueError
+                    if p in room.people:
+                        old=room.sockets[p]
+                        if old:
+                            try:await old.close()
+                            except Exception:pass
+                    else:
+                        room.people.append(p)
+                        room.heroes[p]=m['hero']
+                    active[p]=room
+                    room.sockets[p]=ws
+                    room.missing.pop(p,None)
+                    if len(room.people)==1:await room.send(p,type='invite',code=code)
+                    elif room.phase=='lobby':await room.setup()
+                    else:
+                        await room.load(p)
+                        if room.phase=='ready' and len(room.ready)==2:await room.handle(p,dict(type='ready',rank_id=room.rid))
+                        elif room.phase=='end' and len(room.votes)==2:await room.setup()
+                        elif room.phase!='end':await room.status()
+            while True:
+                m=await ws.receive_json()
+                if not isinstance(m,dict):raise ValueError
+                async with room.lock:
+                    if room.sockets.get(p)!=ws:return
+                    await room.handle(p,m)
+                    if room.phase=="closed":return
+        except (ValueError,TypeError,asyncio.TimeoutError):
+            await ws.send_json(dict(type='error',message='Check your invitation, active party and account.'))
+            await ws.close()
+        except (WebSocketDisconnect,OSError):pass
+        except RuntimeError:
+            if ws.application_state.name!="DISCONNECTED":raise
+        finally:
+            if room and p:room.drop(p,ws)

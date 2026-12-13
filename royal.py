@@ -1,3 +1,4 @@
+import prestige203
 """Account-backed cosmetics and rewards derived from the match ledger."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -87,10 +88,10 @@ def install(app, lookup, is_blocked):
                 settings = Settings.model_validate(row[0])
                 name = connection.execute('SELECT nickname FROM arrow_nicknames WHERE player=%s', (target,)).fetchone()
                 stats = progress(connection, target, (), datetime.now(timezone.utc))
-                stats['level'] = 1 + (stats['xp'] + connection.execute('SELECT reward_xp FROM arrow_royal182 WHERE player=%s', (target,)).fetchone()[0]) // 250
+                prestige203.apply(connection,target,stats)
                 rank = connection.execute('SELECT rating FROM arrow_rank157 WHERE player=%s AND season=%s', (target, season())).fetchone()
                 return dict(player=str(target), name=name[0] if name else f'Player #{target}', hero=settings.hero,
-                            equipped=settings.equipped, cosmetics=[item for item in catalogue(connection, target) if item['id'] in settings.equipped.values()], level=stats['level'], wins=stats['wins'], rating=rank[0] if rank else 1000)
+                            equipped=settings.equipped, cosmetics=[item for item in catalogue(connection, target) if item['id'] in settings.equipped.values()], level=stats['level'], xp=stats['xp'], prestige=stats.get('prestige',False), wins=stats['wins'], rating=rank[0] if rank else 1000)
 
             ensure(connection, player)
             connection.execute('INSERT INTO arrow_royal182(player) VALUES (%s) ON CONFLICT DO NOTHING', (player,))
@@ -104,6 +105,7 @@ def install(app, lookup, is_blocked):
             music = [item for item in available if item['slot'] == 'music']
             market = {item['id']: item['slot'] for item in cosmetics}
             stats = progress(connection, player, owned, datetime.now(timezone.utc))
+            prestige203.apply(connection,player,stats)
             if body.action == 'save':
                 if revision != body.revision:
                     raise HTTPException(409, 'Settings changed on another device. Reapply your edit.')
@@ -126,10 +128,13 @@ def install(app, lookup, is_blocked):
                     raise HTTPException(400, 'Reward is unavailable')
                 claims.append(body.reward)
                 connection.execute('UPDATE arrow_royal182 SET claims=%s WHERE player=%s', (claims, player))
-                connection.execute('UPDATE arrow_royal182 SET reward_xp=reward_xp+%s WHERE player=%s', (reward['xp'], player))
+                if stats.get('prestige'):
+                    prestige203.credit(connection,player,reward['xp'])
+                else:
+                    connection.execute('UPDATE arrow_royal182 SET reward_xp=reward_xp+%s WHERE player=%s', (reward['xp'], player))
+                stats=progress(connection,player,owned,datetime.now(timezone.utc))
+                prestige203.apply(connection,player,stats)
             gold, gems = connection.execute('SELECT gold,gems FROM arrow_wallet157 WHERE player=%s', (player,)).fetchone()
-            stats['xp'] += connection.execute('SELECT reward_xp FROM arrow_royal182 WHERE player=%s', (player,)).fetchone()[0]
-            stats['level'] = 1 + stats['xp'] // 250
             for objective in stats['objectives']:
                 objective['claimed'] = objective['id'] in claims
             return dict(player=str(player), revision=revision, settings=settings.model_dump(),

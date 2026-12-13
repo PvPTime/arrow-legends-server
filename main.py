@@ -496,3 +496,6 @@ install_payments(app, lookup_player)
 intelligence.install(app, lookup_player)
 team189.install(app, lookup_player, team_party_players, can_pair)
 intelligence.practice(app,lookup_player)
+
+import coop203
+coop203.install(app,lookup_player,can_pair)

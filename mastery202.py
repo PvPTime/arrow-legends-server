@@ -1,3 +1,4 @@
+import prestige203
 """Account hero XP. Only called from authenticated ranked settlements."""
 import os
 import psycopg
@@ -12,11 +13,13 @@ def migrate(c):
 
 def award(c,mode,key,player,hero,won):
     if mode not in ('Solo','Team'):return
-    c.execute("""WITH added AS (INSERT INTO arrow_awards202 VALUES(%s,%s,%s,%s,%s)
+    cur=c.execute("""WITH added AS (INSERT INTO arrow_awards202 VALUES(%s,%s,%s,%s,%s)
         ON CONFLICT DO NOTHING RETURNING player,hero,amount)
         INSERT INTO arrow_xp202 SELECT player,hero,amount FROM added
-        ON CONFLICT(player,hero) DO UPDATE SET xp=arrow_xp202.xp+excluded.xp""",
+        ON CONFLICT(player,hero) DO UPDATE SET xp=arrow_xp202.xp+excluded.xp RETURNING player""",
         (mode,key,player,hero,100 if won else 50))
+
+    if cur.fetchone() and prestige203.enabled(c):prestige203.credit(c,player,100 if won else 50)
 
 def read(players):
     ids=list(map(int,players))
