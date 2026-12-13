@@ -194,7 +194,7 @@ class TeamRoom:
             alive, lives, shield, immune = (message.get(k) for k in ('alive', 'lives', 'shield', 'immune'))
             if (not isinstance(alive, list) or len(alive) > len(seat.alive)
                     or not all(integer(i, 0, len(self.blockers)-1) for i in alive)
-                    or not integer(lives, 0, 4 if seat.hero == 9 else 3) or not integer(shield, 0, 100)
+                    or not integer(lives, 0, 5 if seat.hero == 9 else 3) or not integer(shield, 0, 100)
                     or type(immune) is not bool):
                 return
             remaining = set(alive)

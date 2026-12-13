@@ -43,6 +43,7 @@ class MeasuredBoard(RankBoard):
         result=super().move(m,now)
         if not result:return result
         notice,hints=result
+        self.hints.update(self.vision)
         s=self.stats
         if len(self.collisions)>collisions:
             s['wrong']+=1

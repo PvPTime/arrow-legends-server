@@ -16,7 +16,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V197 ready'}
+def health(): return {'status':'Arrow Legends V201 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -43,10 +43,6 @@ async def finish_round(room, winner, forfeit=False):
     room.update(phase='finished', replay=set())
     if room.get('auto') and winner:
         room['score'][winner] += 1
-        if room['score'][winner] < 2 and not forfeit:
-            room['round'] += 1
-            await prepare_rank_round(room, winner)
-            return
     room.setdefault('match_id', secrets.token_hex(16))
     room.setdefault('started', time.time())
     if forfeit:
@@ -167,15 +163,14 @@ async def socket(ws:WebSocket):
                 elif not board.lives:
                     winner='guest' if role=='host' else 'host'
                 rank_id=room['rank_id']
-                decisive=winner is not None and room['score'][winner]==1
                 if winner:
                     # An already-decided match settles even if a socket closes during delivery.
-                    room['phase']='settling' if decisive else 'resolving'
+                    room['phase']='settling'
                 try:
                     await ws.send_json(dict(board.snapshot(now,notice,hints),rank_id=rank_id,seq=board.sequence))
                     await other.send_json(dict(status,type='progress',rank_id=rank_id))
                 finally:
-                    if decisive or (winner and room['phase']=='resolving'):
+                    if winner:
                         await finish_round(room,winner)
             elif t=='progress' and phase=='playing' and not room.get('auto'):
                 room['progress'][role]={k:m.get(k) for k in ('hero','left','lives')};await other.send_json(m)

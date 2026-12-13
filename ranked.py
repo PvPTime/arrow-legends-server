@@ -26,7 +26,7 @@ def award(c,room,winner):
  ''',(room['match_id'],a,b,b,a)).fetchone()[0]
  if recent>=5:return
  eligible=(not room.get('abandoned') and not room.get('rank_forfeit')
-           and room.get('score',{}).get(winner)==2 and winner in room.get('rank_cleared',())
+           and room.get('score',{}).get(winner)==1 and winner in room.get('rank_cleared',())
            and room.get('rank_participated')=={'host','guest'})
  quitter=room.get('abandoned')
  penalize=quitter in ('host','guest') and room.get('rank_participated')=={'host','guest'}
@@ -42,8 +42,8 @@ def award(c,room,winner):
  for p in sorted([a,b]):ensure(c,p)
  rows={p:c.execute('SELECT rating,wins,losses,streak FROM arrow_rank157 WHERE player=%s AND season=%s FOR UPDATE',(p,s)).fetchone() for p in sorted([a,b])}
  for p,q,role in [(a,b,'host'),(b,a,'guest')]:
-  r,w,l,st=rows[p]; won=winner==role; score=room.get('score',{}); other='guest' if role=='host' else 'host'; st=st+1 if won else 0
-  gems=(25 if score.get(other,0)==0 else 20) if won else (5 if score.get(role,0)==1 else 2)
+  r,w,l,st=rows[p]; won=winner==role; st=st+1 if won else 0
+  gems=25 if won else 2
   gems+={3:10,5:25,10:75}.get(st,0)
   expected=1/(1+10**(max(-4000,min(4000,rows[q][0]-r))/400)); delta=round((48 if w+l<10 else 32)*(int(won)-expected))
   c.execute('UPDATE arrow_rank157 SET rating=%s,wins=wins+%s,losses=losses+%s,streak=%s WHERE player=%s AND season=%s',(max(0,r+delta),int(won),int(not won),st,p,s))

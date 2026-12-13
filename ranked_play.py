@@ -63,6 +63,7 @@ class RankBoard:
         self.used = [False] * 4
         self.collisions = set()
         self.red = set()
+        self.vision = set()
         self.frozen = set()
         self.ice_until = self.pass_until = self.immune_until = 0
         self.soul = 0
@@ -158,7 +159,7 @@ class RankBoard:
             if mode == 'guard_release':
                 self.shields[slot] += 1
             if mode == 'life_release':
-                self.lives += 1
+                self.lives += 2
             if mode == 'release' and slot != 3 and not self.safe(now):
                 return 'No clear arrows', []
             self.release(count, now)
@@ -196,6 +197,16 @@ class RankBoard:
         return ('Choose an arrow' if self.pending else 'Ability activated'), hints
 
     def move(self, message, now):
+        result = self._apply_move(message, now)
+        if result and self.hero == 2 and self.used[1]:
+            # Count each marked arrow once, even after it leaves the board.
+            remaining = SKILLS[2][1][1] - len(self.vision)
+            if remaining:
+                candidates = [i for i in self.safe(now) if i not in self.vision]
+                self.vision.update(candidates[:remaining])
+        return result
+
+    def _apply_move(self, message, now):
         seq = message.get('seq')
         if type(seq) is not int or seq != self.sequence + 1 or not self.alive or not self.lives:
             return None
@@ -223,7 +234,7 @@ class RankBoard:
     def snapshot(self, now, notice='', hints=()):
         self.red.intersection_update(self.alive)
         red = sorted(self.red)
-        return dict(self.public(now), type='rank_state', used=self.used[:], red=red, pending=self.pending,
+        return dict(self.public(now), type='rank_state', vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
                     shield_sources=self.shields[:], frozen=sorted(self.frozen) if self.ice_until > now else [],
                     ice=max(0, self.ice_until-now), bypass=max(0, self.pass_until-now),
                     immunity=max(0, self.immune_until-now), notice=notice, hints=hints)
@@ -245,8 +256,6 @@ def legends_board(index):
 
 
 def ranked_board(room):
-    if RANDOM.randrange(4):
-        return new_board(room)
     deck = room.setdefault('legends_deck', [])
     if not deck:
         deck.extend(range(5000))

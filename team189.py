@@ -86,12 +86,7 @@ class Series:
         for p,b in self.boards.items():
             self.history[p].append(b.summary(self.times.get(p,clock())-self.start))
         self.score[side]+=1
-        if self.score[side]==2:
-            await self.finish('Series complete',side)
-        else:
-            self.setup()
-            for p in self.players:await self.board(p)
-            await self.status()
+        await self.finish('Match complete',side)
 
     async def tick(self):
         while not self.done:
