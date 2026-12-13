@@ -28,6 +28,13 @@ def award(c,room,winner):
  eligible=(not room.get('abandoned') and not room.get('rank_forfeit')
            and room.get('score',{}).get(winner)==1 and winner in room.get('rank_cleared',())
            and room.get('rank_participated')=={'host','guest'})
+ # Only server-simulated, completed human rounds count, including a last-life loss.
+ if (room.get('analytics') and winner in ('host','guest') and not room.get('abandoned')
+     and not room.get('rank_forfeit') and room.get('rank_participated')=={'host','guest'}
+     and room.get('score',{}).get(winner)==1):
+  import mastery202
+  for role,p in zip(('host','guest'),(a,b)):
+   mastery202.award(c,'Solo',room['match_id'],p,room['heroes'][role],role==winner)
  quitter=room.get('abandoned')
  penalize=quitter in ('host','guest') and room.get('rank_participated')=={'host','guest'}
  if not eligible and not penalize:return

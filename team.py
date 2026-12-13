@@ -84,11 +84,12 @@ class Seat:
     status: str = 'playing'
     collisions: set = field(default_factory=set)
     next_move: float = 0
+    xp: int = 0
 
     def public(self):
         return {
             'slot': self.slot, 'name': self.name, 'hero': self.hero,
-            'ai': self.ws is None, 'alive': sorted(self.alive),
+            'xp': self.xp, 'ai': self.ws is None, 'alive': sorted(self.alive),
             'lives': self.lives, 'shield': self.shield, 'immune': self.immune,
             'status': self.status,
         }
@@ -102,6 +103,9 @@ class TeamRoom:
         if mode == 'ai':
             self.seats[2] = Seat(2, 'AI 1', 3)
             self.seats[3] = Seat(3, 'AI 2', 6)
+            for i in (2,3):
+                self.seats[i].xp=dict(easy=0,normal=6500,hard=27500,expert=63000)[difficulty]
+                self.seats[i].name='AI '+difficulty.title()
         self.lock = asyncio.Lock()
         self.phase, self.round, self.score = 'lobby', 1, [0, 0]
         self.ready, self.replay = set(), set()
@@ -178,6 +182,12 @@ class TeamRoom:
                 member.lives, member.shield, member.immune = 3, 0, False
                 member.status = 'playing'
                 member.collisions.clear()
+                if member.ws is None:
+                    from ranked_play import RankBoard
+                    member.bot=RankBoard(self.puzzle,self.blockers,member.hero)
+                    member.bot.xp=member.xp
+                    member.alive=member.bot.alive
+                    member.turns=0
             self.phase = 'ready'
             self.deadline = now + READY_SECONDS
             await self.broadcast({'type': 'puzzle', 'roundId': self.round_id, 'level': self.level, 'puzzle': self.puzzle})
@@ -213,33 +223,33 @@ class TeamRoom:
     def ai_step(self, seat):
         lo, hi, risk = AI_PROFILES[self.difficulty]
         seat.next_move = time.monotonic() + random.uniform(lo, hi)
-        hits = {i: next((b for b in self.blockers[i] if b in seat.alive), None) for i in sorted(seat.alive)}
-        safe = [i for i, hit in hits.items() if hit is None]
-        risks = [(i, hit) for i, hit in hits.items() if hit is not None and (i, hit) not in seat.collisions]
-        if risks and (not safe or random.random() < risk):
-            seat.collisions.add(random.choice(risks))
-            seat.lives = max(int(self.difficulty == 'normal'), seat.lives - 1)
-            if not seat.lives:
-                seat.status = 'eliminated'
-            return
-        if safe:
-            paths = self.puzzle['paths']
-            if self.difficulty in ('hard', 'expert'):
-                hits_by_arrow = Counter(hits.values())
-                choice = max(safe, key=lambda i: (paths[i]['ultra'], hits_by_arrow[i]))
-            else:
-                choice = random.choice(safe)
-            seat.alive.remove(choice)
-            if paths[choice]['ultra']:
-                for _ in range(4):
-                    extra = next((i for i in sorted(seat.alive) if not seat.alive.intersection(self.blockers[i])), None)
-                    if extra is None:
-                        break
-                    seat.alive.remove(extra)
-        if not seat.alive:
-            seat.status = 'cleared'
-        elif not safe and not risks and self.difficulty != 'normal':
-            seat.status, seat.lives = 'eliminated', 0
+        if not hasattr(seat,"bot"):
+            from ranked_play import RankBoard
+            seat.bot=RankBoard(self.puzzle or {"paths":[{"ultra":False} for _ in self.blockers]},self.blockers,seat.hero)
+            seat.bot.alive=seat.alive
+            seat.bot.xp=seat.xp
+            seat.turns=0
+        bot=seat.bot
+        now=time.monotonic()
+        seat.turns+=1
+        if seat.turns in (3,10,18,26):
+            slot=(0,2,1,3)[(3,10,18,26).index(seat.turns)]
+            bot.ability(slot,now)
+            while bot.pending and bot.alive:
+                hits=Counter(bot.blocker(i,now) for i in bot.alive)
+                bot.tap(max(bot.alive,key=lambda i:hits[i]),now)
+        safe=bot.safe(now)
+        risks=[i for i in bot.alive if bot.blocker(i,now)!=None and (i,bot.blocker(i,now)) not in bot.collisions]
+        if risks and (not safe or random.random()<risk):
+            bot.tap(random.choice(risks),now)
+        elif safe:
+            hits=Counter(bot.blocker(i,now) for i in bot.alive)
+            choice=max(safe,key=lambda i:(bot.paths[i]['ultra'],hits[i])) if self.difficulty in ('hard','expert') else random.choice(safe)
+            bot.tap(choice,now)
+        if self.difficulty in ('easy','normal'):bot.lives=max(1,bot.lives)
+        seat.lives,seat.shield,seat.immune=bot.lives,sum(bot.shields),now<bot.immune_until
+        if not seat.alive:seat.status='cleared'
+        elif not seat.lives:seat.status='eliminated'
 
     async def resolve(self, expired=False):
         teams = [[self.seats[2*t+i] for i in range(2)] for t in range(2)]
@@ -341,6 +351,8 @@ def install(app, lookup_player, can_pair, profile_names, party_players):
                 raise ValueError('Connect your account and select a hero.')
             names = await run_in_threadpool(profile_names, player, player)
             name = names.get(player, 'Player #' + player)
+            import mastery202
+            xp=(await run_in_threadpool(mastery202.read,[player]))[0]['xp'].get(hero,0)
             action = request.get('type')
             if action == 'create':
                 mode, difficulty = request.get('mode'), request.get('difficulty')
@@ -351,7 +363,7 @@ def install(app, lookup_player, can_pair, profile_names, party_players):
                 code = str(secrets.randbelow(900000) + 100000)
                 while code in rooms:
                     code = str(secrets.randbelow(900000) + 100000)
-                seat = Seat(0, name, hero, ws, player)
+                seat = Seat(0, name, hero, ws, player,xp=xp)
                 room = rooms[code] = active[player] = TeamRoom(code, mode, difficulty, seat, retire)
                 async with room.lock:
                     await room.send(seat, {'type': 'joined', 'slot': 0})
@@ -379,7 +391,7 @@ def install(app, lookup_player, can_pair, profile_names, party_players):
                             raise ValueError('Room unavailable for this account.')
                     if candidate.phase != 'lobby' or player in active:
                         raise ValueError('Account already in a team lobby.')
-                    seat = Seat(slot, name, hero, ws, player)
+                    seat = Seat(slot, name, hero, ws, player,xp=xp)
                     candidate.seats[slot] = seat
                     active[player] = room = candidate
                     await room.send(seat, {'type': 'joined', 'slot': slot})

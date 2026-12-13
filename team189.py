@@ -1,4 +1,5 @@
 """One event loop per arena, as with the existing private rooms."""
+import mastery202
 import asyncio, secrets, logging
 from itertools import combinations
 from time import monotonic as clock
@@ -45,7 +46,7 @@ class Series:
 
     async def board(self,p):
         await self.send(p,type='board',players=self.players,seat=self.players.index(p),puzzle=self.puzzle,
-                        hero=self.heroes[p],round=1+sum(self.score),score=self.score)
+                        hero=self.heroes[p],xp=self.boards[p].xp,round=1+sum(self.score),score=self.score)
         b=self.boards[p]
         if b.sequence:await self.send(p,**b.snapshot(clock()),seq=b.sequence)
 
@@ -160,7 +161,9 @@ def install(app,lookup,party,compatible):
                 if all(compatible(x,y) for x,y in combinations(four,2)):return four
         group=await asyncio.to_thread(choose)
         if not group:return
+        accounts=await asyncio.to_thread(mastery202.read,group)
         room=Series({p:queue.pop(p) for p in group},active)
+        for p,account in zip(group,accounts):mastery202.equip(room.boards[p],account)
         active.update(dict.fromkeys(group,room))
         async with room.lock:
             for p in group:await room.board(p)

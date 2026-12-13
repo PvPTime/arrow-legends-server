@@ -1,4 +1,5 @@
 import os
+import mastery202
 from collections import Counter
 from pathlib import Path
 import psycopg
@@ -9,6 +10,7 @@ from ranked import season
 from ranked_play import RankBoard
 
 def migrate(c):
+    mastery202.migrate(c)
     c.execute(Path(__file__).with_name('migrations').joinpath('189.sql').read_text())
 
 def connect():
@@ -137,6 +139,7 @@ def settle(key,players,heroes,history,winner,quitters=()):
             rival=sum(v[0] for j,v in enumerate(ratings) if i//2!=j//2)/2
             delta=-16 if quitters else round((48 if n<10 else 32)*(win-1/(1+10**(max(-4000,min(4000,rival-r))/400))))
             c.execute('UPDATE arrow_team189 SET rating=greatest(0,rating+%s),wins=wins+%s,losses=losses+%s WHERE player=%s AND season=%s',(delta,int(win),int(not win),p,period))
+            if not quitters:mastery202.award(c,'Team',key,p,heroes[p],win)
             if not quitters:record(c,p,'Team',key,heroes[p],win,history[p])
         return True
 
@@ -144,6 +147,12 @@ class Query(BaseModel):
     token:str=Field(max_length=64)
 
 def install(app,lookup):
+    @app.post('/mastery202')
+    def mastery(q:Query):
+        p=lookup(q.token)
+        if not p:raise HTTPException(401,'Sign in first')
+        return mastery202.read([p])[0]
+
     @app.post('/profile189')
     def profile(q:Query):
         p=lookup(q.token)
@@ -220,6 +229,8 @@ def practice(app,lookup):
                 RETURNING extract(epoch from now()-started)""",(p,q.ticket,digest)).fetchone()
             if not row or not 1<=row[0]<=3600:raise HTTPException(409)
             b=MeasuredBoard(puzzle,blocks,q.hero)
+            if q.mode=='Battle AI' or q.mode=='Unranked':
+                mastery202.equip(b,mastery202.read([p])[0])
             b.ranked190=False
             b.last_input=0
             prev=0

@@ -1,4 +1,4 @@
-import intelligence, team189
+import intelligence, team189, mastery202
 import asyncio
 from starlette.concurrency import run_in_threadpool
 import json,secrets,time
@@ -16,7 +16,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V201 ready'}
+def health(): return {'status':'Arrow Legends V202 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -27,13 +27,16 @@ async def prepare_rank_round(room, winner=None, replay=False):
     puzzle, blockers = ranked_board(room)
     room['rank_id'] = secrets.token_hex(12)
     room['boards'] = {role: intelligence.MeasuredBoard(puzzle, blockers, hero) for role, hero in room['heroes'].items()}
+    profiles=await run_in_threadpool(mastery202.read,room['players'])
+    for role,account in zip(('host','guest'),profiles):
+        mastery202.equip(room['boards'][role],account)
     room.update(phase='ready', ready=set(), deadline=time.time()+30)
     room['timeout'] = asyncio.create_task(ready_timeout(room))
     event = dict(type='rank_board', level=room['level'], round=room['round'], score=room['score'],
                  puzzle=puzzle, rank_id=room['rank_id'], winner=winner,
                  remaining=max(0, room['deadline']-time.time()))
     for role in ('host', 'guest'):
-        await room[role].send_json(dict(event, hero=room['heroes'][role]))
+        await room[role].send_json(dict(event, hero=room['heroes'][role],xp=room['boards'][role].xp, rival=room['boards']['guest' if role=='host' else 'host'].public(time.monotonic())))
 
 
 async def finish_round(room, winner, forfeit=False):

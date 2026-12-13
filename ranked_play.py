@@ -1,4 +1,4 @@
-"""Server-owned Solo Ranked boards and level-one hero rules."""
+"""Server-owned Solo Ranked boards and hero mastery rules."""
 import gzip
 import json
 from pathlib import Path
@@ -56,6 +56,8 @@ class RankBoard:
         self.paths = puzzle['paths']
         self.blockers = blockers
         self.hero = hero
+        self.xp=0
+        self.name=""
         self.ranked190 = True
         self.alive = set(range(len(self.paths)))
         self.lives = 3
@@ -133,10 +135,13 @@ class RankBoard:
                 return 'Shield absorbed the collision', []
         self.lives -= 1
         if not self.lives and self.hero == 0 and not self.used[3]:
-            self.lives = 1
+            self.lives = 1+self.bonus(3)
             self.used[3] = True
-            return 'Phoenix reborn with one life', []
+            return 'Phoenix reborn', []
         return 'Collision · one life lost', []
+
+    def bonus(self,slot):
+        return sum(self.xp>=cost for cost in ((6500,27500,63000) if slot==3 else (1450,6500,27500,63000)))
 
     def ability(self, slot, now):
         if self.pending and (self.pending[2] == slot or self.pending[0] != 'judgement'):
@@ -145,8 +150,11 @@ class RankBoard:
         if self.pending or self.used[slot]:
             return 'Ability unavailable', []
         mode, count = SKILLS[self.hero][slot]
+        e=self.bonus(slot)
+        count+=e*((1,2,1,1),(1,1,2,2),(1,5,2,5),(1,1,1,3),(1,1,2,1),
+                  (4,1,1,3),(1,3,1,3),(1,1,3,5),(1,2,2,2),(5,1,1,1))[self.hero][slot]
         if self.ranked190 and self.hero == 7 and slot == 3:
-            mode, count = "force", 3
+            mode, count = "force", 3+2*e
         hints = []
         if mode == 'passive':
             return 'Rebirth activates automatically', []
@@ -175,7 +183,7 @@ class RankBoard:
         elif mode == 'heal':
             if self.lives >= 3:
                 return 'Lives already full', []
-            self.lives += 1
+            self.lives = min(3,self.lives+count)
         elif mode == 'restore':
             self.lives = max(3, self.lives)
             self.shields[slot] += count
@@ -184,6 +192,7 @@ class RankBoard:
             if spent is None:
                 return 'Use an ability first', []
             self.used[spent] = False
+            if e:self.used[0]=self.used[1]=False
         else:
             hints = self.safe(now)
             if mode == 'blocked_hint':
@@ -193,6 +202,7 @@ class RankBoard:
             hints = hints[:count]
             if not hints:
                 return 'No eligible arrows', []
+        if self.hero==5 and slot==0:self.shields[slot]+=min(2,e)
         self.used[slot] = True
         return ('Choose an arrow' if self.pending else 'Ability activated'), hints
 
@@ -200,7 +210,7 @@ class RankBoard:
         result = self._apply_move(message, now)
         if result and self.hero == 2 and self.used[1]:
             # Count each marked arrow once, even after it leaves the board.
-            remaining = SKILLS[2][1][1] - len(self.vision)
+            remaining = SKILLS[2][1][1]+5*self.bonus(1) - len(self.vision)
             if remaining:
                 candidates = [i for i in self.safe(now) if i not in self.vision]
                 self.vision.update(candidates[:remaining])
@@ -228,7 +238,7 @@ class RankBoard:
         return 'Move unavailable', []
 
     def public(self, now):
-        return dict(hero=self.hero, alive=sorted(self.alive), left=len(self.alive),
+        return dict(hero=self.hero,xp=self.xp,name=self.name, alive=sorted(self.alive), left=len(self.alive),
                     lives=self.lives, shield=sum(self.shields), immune=self.immune_until > now)
 
     def snapshot(self, now, notice='', hints=()):
