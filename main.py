@@ -235,8 +235,10 @@ def guest_account(body: GuestRequest):
     digest=hashlib.sha256(body.token.encode()).hexdigest()
     try:
         with psycopg.connect(dsn,connect_timeout=10) as conn:
-            ensure_accounts(conn)
             row=find_account(conn,digest)
+            if not row:
+                ensure_accounts(conn)
+                row=find_account(conn,digest)
             if not row:
                 row=conn.execute('INSERT INTO arrow_guest_accounts (credential_hash) VALUES (%s) RETURNING player_id, false',(digest,)).fetchone()
             return {'player_id':str(row[0]),'linked':row[1]}
@@ -485,6 +487,7 @@ def migrate187():
     if not os.getenv('DATABASE_URL'):
         return
     with psycopg.connect(os.environ['DATABASE_URL'], connect_timeout=10) as conn:
+        ensure_accounts(conn)
         social_schema(conn)
         ranked_schema(conn)
         migrate_royal(conn)
