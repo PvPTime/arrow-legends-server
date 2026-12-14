@@ -272,7 +272,7 @@ class RankBoard:
             if not hints:
                 return 'No eligible arrows', []
         if self.hero==5 and slot==0:self.shields[slot]+=min(2,e)
-        if (self.hero, slot) in ((4,2),(7,2),(6,1)):
+        if (self.hero, slot) in ((4,2),(7,2),(6,1),(8,2)):
             self.permanent_hints.update(hints)
         self.used[slot] = True
         return ('Choose an arrow' if self.pending else 'Ability activated'), hints
