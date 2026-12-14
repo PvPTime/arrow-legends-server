@@ -133,9 +133,12 @@ class Party:
         self.next[i]=clock()+random.uniform(low,high)
         safe=b.safe(clock())
         blocked=list(b.alive.difference(safe,b.red))
-        slots=[j for j in range(4) if not b.used[j] and not (b.hero==0 and j==3)]
+        slots=[j for j in range(4) if not b.used[j] and not ((b.hero==0 and j==3) or (b.hero==7 and j==0))]
         action='arrow'
-        if b.pending:value=random.choice(blocked or list(b.alive))
+        if b.pending:
+            candidates=list(b.alive-b.frozen) if b.pending[0]=="frozen212" else blocked or list(b.alive)
+            if not candidates:return
+            value=random.choice(candidates)
         elif slots and random.random()<.18:action,value='skill',random.choice(slots)
         elif blocked and random.random()<error:value=random.choice(blocked)
         else:value=random.choice(safe or list(b.alive))

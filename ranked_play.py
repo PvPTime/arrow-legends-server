@@ -20,7 +20,7 @@ SKILLS = (
     (('heal', 1), ('force', 1), ('long_hint', 2), ('restore', 1)),
     (('hint', 8), ('force', 1), ('reset', 1), ('release', 5)),
     (('force', 2), ('blocked_hint', 5), ('guard_force', 2), ('force', 5)),
-    (('shield', 1), ('heal', 1), ('hint', 3), ('immune', 10)),
+    (('second_chance', 0), ('heal', 1), ('hint', 3), ('frozen212', 1)),
     (('shield', 2), ('area', 2), ('long_hint', 3), ('area', 3)),
     (('hint', 5), ('shield', 2), ('force', 1), ('life_release', 1)),
 )
@@ -69,6 +69,8 @@ class RankBoard:
         self.red = set()
         self.vision = set()
         self.frozen = set()
+        self.permanent_hints = set()
+        self.second_chance = 0
         self.ice_until = self.pass_until = self.immune_until = 0
         self.soul = 0
         self.escapes = 0
@@ -79,7 +81,7 @@ class RankBoard:
 
     def blocker(self, arrow, now):
         return next((other for other in self.blockers[arrow]
-                     if other in self.alive and not (now < self.ice_until and other in self.frozen)), None)
+                     if other in self.alive and not ((self.hero == 7 or now < self.ice_until) and other in self.frozen)), None)
 
     def safe(self, now):
         return [arrow for arrow in sorted(self.alive) if self.blocker(arrow, now) is None]
@@ -105,7 +107,12 @@ class RankBoard:
     def tap(self, arrow, now):
         if self.pending:
             mode, count, slot = self.pending
+            if mode == "frozen212" and arrow in self.frozen:
+                return "Already frozen", []
             self.pending = (mode, count - 1, slot) if count > 1 and mode != 'area' else None
+            if mode == 'frozen212':
+                self.frozen.add(arrow)
+                return 'Arrow frozen until released', []
             if mode == 'ice':
                 self.frozen.add(arrow)
                 self.ice_until = now + 10
@@ -136,6 +143,9 @@ class RankBoard:
             if remaining:
                 self.shields[slot] -= 1
                 return 'Shield absorbed the collision', []
+        if self.hero == 7 and now >= self.second_chance:
+            self.second_chance = now + 120 - 15*self.bonus(0)
+            return "Second Chance restored one life", []
         self.lives -= 1
         if not self.lives and self.hero == 0 and not self.used[3]:
             self.lives = 1+self.bonus(3)
@@ -156,12 +166,16 @@ class RankBoard:
         e=self.bonus(slot)
         count+=e*((1,2,1,1),(1,1,2,2),(1,5,2,5),(1,1,1,3),(1,1,2,1),
                   (4,1,1,3),(1,3,1,3),(1,1,3,5),(1,2,2,2),(5,1,1,1))[self.hero][slot]
-        if self.ranked190 and self.hero == 7 and slot == 3:
-            mode, count = "force", 3+2*e
+        if self.hero == 7 and slot == 0:
+            return "Second Chance activates automatically", []
+        if self.hero == 7 and slot == 3:
+            mode, count = "frozen212", 1+e
+        if self.hero == 4 and slot == 2:
+            count = 2+e//2
         hints = []
         if mode == 'passive':
             return 'Rebirth activates automatically', []
-        if mode in ('burn', 'force', 'ice', 'judgement', 'area', 'guard_force'):
+        if mode in ('burn', 'force', 'ice', 'judgement', 'area', 'guard_force', 'frozen212'):
             if mode == 'guard_force':
                 self.shields[slot] += 2
                 mode = 'force'
@@ -206,6 +220,8 @@ class RankBoard:
             if not hints:
                 return 'No eligible arrows', []
         if self.hero==5 and slot==0:self.shields[slot]+=min(2,e)
+        if (self.hero, slot) in ((4,2),(7,2)):
+            self.permanent_hints.update(hints)
         self.used[slot] = True
         return ('Choose an arrow' if self.pending else 'Ability activated'), hints
 
@@ -266,7 +282,8 @@ class RankBoard:
         self.red.intersection_update(self.alive)
         red = sorted(self.red)
         return dict(self.public(now), type='rank_state', vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
-                    shield_sources=self.shields[:], frozen=sorted(self.frozen) if self.ice_until > now else [],
+                    shield_sources=self.shields[:], frozen=sorted(self.frozen & self.alive) if self.hero == 7 or self.ice_until > now else [],
+                    permanent_hints=sorted(self.permanent_hints & self.alive), second_chance=max(0,self.second_chance-now),
                     ice=max(0, self.ice_until-now), bypass=max(0, self.pass_until-now),
                     immunity=max(0, self.immune_until-now), notice=notice, hints=hints)
 
