@@ -19,7 +19,7 @@ SKILLS = (
     (('soul', 1), ('judgement', 2), ('shield', 1), ('immune', 5)),
     (('heal', 1), ('force', 1), ('long_hint', 2), ('restore', 1)),
     (('hint', 8), ('force', 1), ('reset', 1), ('release', 5)),
-    (('force', 2), ('blocked_hint', 5), ('guard_force', 2), ('force', 5)),
+    (('force', 2), ('shadow_hunt', 2), ('guard_force', 2), ('force', 5)),
     (('second_chance', 0), ('heal', 1), ('hint', 3), ('frozen212', 1)),
     (('shield', 2), ('area', 2), ('long_hint', 3), ('area', 3)),
     (('hint', 5), ('shield', 2), ('force', 1), ('life_release', 1)),
@@ -258,15 +258,21 @@ class RankBoard:
             if e:self.used[0]=self.used[1]=False
         else:
             hints = self.safe(now)
-            if mode == 'blocked_hint':
-                hints = sorted(self.alive.difference(hints))
+            if mode == 'shadow_hunt':
+                counts = {}
+                for arrow in self.alive:
+                    blocker = self.blocker(arrow, now)
+                    if blocker is not None:
+                        counts[blocker] = counts.get(blocker, 0) + 1
+                count = {0: 2, 1: 3, 2: 4, 4: 5}.get(e, 5)
+                hints = sorted(counts, key=lambda i: (-counts[i], i))
             if mode == 'long_hint':
                 hints.sort(key=lambda i: -len(self.paths[i]['cells']))
             hints = hints[:count]
             if not hints:
                 return 'No eligible arrows', []
         if self.hero==5 and slot==0:self.shields[slot]+=min(2,e)
-        if (self.hero, slot) in ((4,2),(7,2)):
+        if (self.hero, slot) in ((4,2),(7,2),(6,1)):
             self.permanent_hints.update(hints)
         self.used[slot] = True
         return ('Choose an arrow' if self.pending else 'Ability activated'), hints
