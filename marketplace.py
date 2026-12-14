@@ -85,14 +85,15 @@ def card(id, details, now):
 def catalogue(c, player):
     now = datetime.now(timezone.utc)
     items = []
-    for id, details, owned in c.execute("""
-        SELECT m.id,m.details,o.item IS NOT NULL FROM arrow_market_items187 m
+    for id, details, owned, purchased in c.execute("""
+        SELECT m.id,m.details,o.item IS NOT NULL,s.purchased FROM arrow_market_items187 m
         LEFT JOIN arrow_owned157 o ON o.item=m.id AND o.player=%s
+        LEFT JOIN arrow_market_sales187 s ON s.player=o.player AND s.item=o.item
         ORDER BY m.id
     """, (player,)):
         item = card(id, details, now)
         if item['available'] or owned:
-            items.append(dict(item, owned=owned))
+            items.append(dict(item, owned=owned, acquired_at=purchased.isoformat() if purchased else None))
     return items
 
 
