@@ -516,3 +516,5 @@ intelligence.practice(app,lookup_player)
 
 import coop203
 coop203.install(app,lookup_player,can_pair)
+
+mastery202.install_build217(app,lookup_player)

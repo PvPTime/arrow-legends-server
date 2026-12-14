@@ -64,9 +64,12 @@ def threshold216(n):
     return 63000
 
 
-def power_bonus216(xp, slot):
+def power_bonus216(xp, slot, choices=None):
     schedule = ((4,16,30),(7,19,30),(10,22,30),(13,30))
     tier = sum(xp >= threshold216(n) for n in schedule[slot])
+    if slot != 3 and choices is not None and xp < threshold216(30):
+        budget=sum(xp>=threshold216(n) for n in (4,7,10,16,19,22))
+        tier=min(3,choices[:budget].count(slot))
     return ((0,1,3) if slot == 3 else (0,1,2,4))[tier]
 
 
@@ -194,7 +197,7 @@ class RankBoard:
         return 'Collision · one life lost', []
 
     def bonus(self,slot):
-        return power_bonus216(self.xp, slot)
+        return power_bonus216(self.xp, slot, getattr(self,"choices217",None))
 
     def ability(self, slot, now):
         if self.pending and (self.pending[2] == slot or self.pending[0] != 'judgement'):

@@ -24,12 +24,41 @@ def award(c,mode,key,player,hero,won):
 def read(players):
     ids=list(map(int,players))
     with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=6) as c:
-        rows={str(p):dict(name=n or 'Player #'+str(p),xp={}) for p,n in c.execute(
+        rows={str(p):dict(name=n or 'Player #'+str(p),xp={},builds={}) for p,n in c.execute(
             'SELECT player_id,nickname FROM arrow_guest_accounts LEFT JOIN arrow_nicknames ON player=player_id WHERE player_id=ANY(%s)',(ids,))}
         for p,h,x in c.execute('SELECT player,hero,xp FROM arrow_xp202 WHERE player=ANY(%s)',(ids,)):
             rows[str(p)]['xp'][h]=x
+        c.execute("CREATE TABLE IF NOT EXISTS arrow_build217(player bigint, hero smallint, choices jsonb NOT NULL, PRIMARY KEY(player,hero))")
+        for p,h,b in c.execute('SELECT player,hero,choices FROM arrow_build217 WHERE player=ANY(%s)',(ids,)):
+            rows[str(p)]['builds'][h]=b
         return [rows[str(p)] for p in players]
 
 def equip(board,account):
     board.name=account['name']
     board.xp=account['xp'].get(board.hero,0)
+    board.choices217=account.get('builds',{}).get(board.hero)
+
+
+def install_build217(app,lookup):
+    from pydantic import BaseModel
+    from fastapi import HTTPException
+    from psycopg.types.json import Jsonb
+    from ranked_play import threshold216
+    class Build(BaseModel):
+        token:str
+        hero:int
+        choices:list[int]
+    @app.post('/build217')
+    def save(q:Build):
+        p=lookup(q.token)
+        if not p: raise HTTPException(401,'Sign in first')
+        if not 0<=q.hero<10 or len(q.choices)>6 or any(i not in (0,1,2) for i in q.choices) or any(q.choices.count(i)>3 for i in range(3)):
+            raise HTTPException(400,'Invalid build')
+        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=6) as c:
+            row=c.execute('SELECT xp FROM arrow_xp202 WHERE player=%s AND hero=%s',(p,q.hero)).fetchone()
+            xp=row[0] if row else 0
+            if len(q.choices)>sum(xp>=threshold216(n) for n in (4,7,10,16,19,22)):
+                raise HTTPException(400,'Not enough points')
+            c.execute('CREATE TABLE IF NOT EXISTS arrow_build217(player bigint, hero smallint, choices jsonb NOT NULL, PRIMARY KEY(player,hero))')
+            c.execute('INSERT INTO arrow_build217 VALUES(%s,%s,%s) ON CONFLICT(player,hero) DO UPDATE SET choices=excluded.choices',(p,q.hero,Jsonb(q.choices)))
+        return {'choices':q.choices}
