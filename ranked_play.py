@@ -143,8 +143,8 @@ class RankBoard:
             if remaining:
                 self.shields[slot] -= 1
                 return 'Shield absorbed the collision', []
-        if self.hero == 7 and now >= self.second_chance:
-            self.second_chance = now + 120 - 15*self.bonus(0)
+        if self.hero == 7 and self.second_chance < 1+self.bonus(0):
+            self.second_chance += 1
             return "Second Chance restored one life", []
         self.lives -= 1
         if not self.lives and self.hero == 0 and not self.used[3]:
@@ -283,7 +283,7 @@ class RankBoard:
         red = sorted(self.red)
         return dict(self.public(now), type='rank_state', vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
                     shield_sources=self.shields[:], frozen=sorted(self.frozen & self.alive) if self.hero == 7 or self.ice_until > now else [],
-                    permanent_hints=sorted(self.permanent_hints & self.alive), second_chance=max(0,self.second_chance-now),
+                    permanent_hints=sorted(self.permanent_hints & self.alive), second_chance_remaining=max(0,1+self.bonus(0)-self.second_chance) if self.hero == 7 else 0,
                     ice=max(0, self.ice_until-now), bypass=max(0, self.pass_until-now),
                     immunity=max(0, self.immune_until-now), notice=notice, hints=hints)
 

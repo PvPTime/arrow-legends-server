@@ -11,7 +11,7 @@ SLOTS = {
     'Hero skins': 'skin', 'Profile pictures': 'picture', 'Profile frames': 'frame',
     'Menu backgrounds': 'menu', 'Battle backgrounds': 'environment', 'Animated backgrounds': 'menu',
     'Music and soundtracks': 'music', 'Arrow skins': 'arrow', 'Arrow release effects': 'trail',
-    'Victory animations': 'victory', 'Titles': 'title', 'Seasonal cosmetics': 'seasonal',
+    'Recovery Designs': 'recovery', 'Victory animations': 'victory', 'Titles': 'title', 'Seasonal cosmetics': 'seasonal',
 }
 LEGACY = (
     ('golden_arrow', 'Golden Arrow', 'Arrow skins', 300, 'shop/golden_arrow.svg'),
