@@ -295,6 +295,9 @@ def google_account(body:GoogleRequest):
     try:
         with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as conn:
             ensure_accounts(conn)
+            bound=conn.execute('SELECT google_sub FROM arrow_guest_accounts WHERE player_id=%s',(player,)).fetchone()
+            if bound and bound[0] and bound[0]!=sub:
+                raise HTTPException(409,'ACCOUNT_PROTECTED')
             if body.mode=='link':
                 row=conn.execute('UPDATE arrow_guest_accounts SET google_sub=%s WHERE player_id=%s AND (google_sub IS NULL OR google_sub=%s) RETURNING player_id',(sub,player,sub)).fetchone()
                 if not row: raise HTTPException(409,'Account already linked to another Google account')
