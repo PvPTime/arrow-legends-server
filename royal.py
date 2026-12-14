@@ -13,6 +13,8 @@ from psycopg.types.json import Jsonb
 from ranked import ensure, season
 from marketplace import LEGACY, catalogue
 
+FREE_BACKGROUNDS = {"royalGrid220": "Royal Tactical Grid"}
+
 ORIGINAL_ITEMS = {item[0] for item in LEGACY}
 MIGRATION = Path(__file__).with_name('migrations') / '182_royal.sql'
 
@@ -69,6 +71,8 @@ def progress(connection, player, owned, now):
 
 def validate_equipment(loadout, owned, market):
     for slot, item in loadout.items():
+        if slot == "environment" and item in FREE_BACKGROUNDS:
+            continue
         if market.get(item) != slot or item not in owned:
             raise HTTPException(400, 'Equip an owned cosmetic in its matching slot')
 
