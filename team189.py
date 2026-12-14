@@ -107,7 +107,13 @@ class Series:
                         left=[sum(len(self.boards[p].alive) for p in self.players[i:i+2]) for i in (0,2)]
                         if left[0]==left[1]:await self.finish('Time expired · draw')
                         else:await self.resolve(left.index(min(left)))
-                else:await self.status()
+                else:
+                    if self.playing:
+                        for p,b in self.boards.items():
+                            if b.recovery_tick(clock()):
+                                b.sequence+=1
+                                await self.send(p,**b.snapshot(clock(),'One life restored'),seq=b.sequence)
+                    await self.status()
 
     async def handle(self,p,ws,m):
         async with self.lock:
@@ -131,11 +137,11 @@ class Series:
             opponents=self.players[2:] if p in self.players[:2] else self.players[:2]
             b.compare(sum(len(self.boards[x].alive) for x in opponents)/2)
             await self.send(p,**b.snapshot(now,*outcome),seq=b.sequence)
-            if not b.alive or not b.lives:self.times[p]=now
+            if not b.alive or (not b.lives and not b.recover_until):self.times[p]=now
             side=self.players.index(p)//2
             pair=[self.boards[x] for x in self.players[side*2:side*2+2]]
             if all(not x.alive for x in pair):await self.resolve(side)
-            elif all(not x.lives for x in pair):await self.resolve(1-side)
+            elif all(not x.lives and not x.recover_until for x in pair):await self.resolve(1-side)
             elif len(self.times)==4:
                 left=[sum(len(self.boards[x].alive) for x in self.players[i:i+2]) for i in (0,2)]
                 if left[0]==left[1]:await self.finish('Draw · equal arrows')

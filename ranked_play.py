@@ -61,6 +61,8 @@ class RankBoard:
         self.ranked190 = True
         self.alive = set(range(len(self.paths)))
         self.lives = 3
+        self.recoveries = 0
+        self.recover_until = 0
         self.shields = [0, 0, 0, 0]
         self.used = [False] * 4
         self.collisions = set()
@@ -207,7 +209,15 @@ class RankBoard:
         self.used[slot] = True
         return ('Choose an arrow' if self.pending else 'Ability activated'), hints
 
+    def recovery_tick(self, now):
+        if self.recover_until and now >= self.recover_until:
+            self.recover_until = 0
+            self.lives = 1
+            return True
+        return False
+
     def move(self, message, now):
+        self.recovery_tick(now)
         result = self._apply_move(message, now)
         if result:
             while True:
@@ -215,6 +225,10 @@ class RankBoard:
                 if not ready: break
                 for arrow in ready:
                     if arrow in self.alive: self.remove(arrow, now)
+        if result and not self.lives and self.alive and self.recoveries < 2:
+            self.recoveries += 1
+            self.recover_until = now + 5
+            result = ('Hero recovery · 5 seconds', [])
         if result and self.hero == 2 and self.used[1]:
             # Count each marked arrow once, even after it leaves the board.
             remaining = SKILLS[2][1][1]+5*self.bonus(1) - len(self.vision)
@@ -246,7 +260,7 @@ class RankBoard:
 
     def public(self, now):
         return dict(hero=self.hero,xp=self.xp,name=self.name, alive=sorted(self.alive), left=len(self.alive),
-                    lives=self.lives, shield=sum(self.shields), immune=self.immune_until > now)
+                    lives=self.lives, recovery=max(0,self.recover_until-now), recoveries=self.recoveries, shield=sum(self.shields), immune=self.immune_until > now)
 
     def snapshot(self, now, notice='', hints=()):
         self.red.intersection_update(self.alive)

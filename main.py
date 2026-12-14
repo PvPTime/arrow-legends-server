@@ -163,9 +163,20 @@ async def socket(ws:WebSocket):
                 if not board.alive:
                     room.setdefault('rank_cleared',set()).add(role)
                     winner=role
-                elif not board.lives:
+                elif not board.lives and not board.recover_until:
                     winner='guest' if role=='host' else 'host'
                 rank_id=room['rank_id']
+                if board.recover_until:
+                    async def restore208(room=room, board=board, role=role, rank_id=rank_id):
+                        await asyncio.sleep(max(0,board.recover_until-time.monotonic()))
+                        if room.get('phase')!='playing' or room.get('rank_id')!=rank_id:return
+                        if board.recovery_tick(time.monotonic()):
+                            board.sequence+=1
+                            try:
+                                await room[role].send_json(dict(board.snapshot(time.monotonic(),'One life restored'),rank_id=rank_id,seq=board.sequence))
+                                await room['guest' if role=='host' else 'host'].send_json(dict(board.public(time.monotonic()),type='progress',rank_id=rank_id))
+                            except Exception: pass
+                    asyncio.create_task(restore208())
                 if winner:
                     # An already-decided match settles even if a socket closes during delivery.
                     room['phase']='settling'

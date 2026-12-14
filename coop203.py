@@ -115,7 +115,7 @@ class Party:
         if b.recover_until:
             return
         result=b.move(m,now)
-        if result and not b.lives and b.recoveries<2:
+        if result and not b.lives and not b.recover_until and b.recoveries<2:
             b.recoveries+=1
             b.recover_until=now+5
             result=('Hero recovery · 5 seconds',[])
