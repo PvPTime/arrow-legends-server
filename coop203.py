@@ -25,7 +25,7 @@ def board(kind,pool):
 
 def winner(boards,times):
     # A lone finisher must beat the other side's first finisher.
-    live=[[i for i in pair if boards[i].lives] for pair in ((0,1),(2,3))]
+    live=[[i for i in pair if boards[i].lives or getattr(boards[i],"recover_until",0)] for pair in ((0,1),(2,3))]
     if not live[0]:return 1
     if not live[1]:return 0
     for side,pair in enumerate(live):
@@ -79,6 +79,9 @@ class Party:
         for i,b in enumerate(self.boards[self.humans:],self.humans):
             b.xp=dict(normal=6500,hard=27500,expert=63000)[self.diff]
             b.name='AI teammate' if i==1 else self.diff.title()+' AI '+str(i-1)
+        for b in self.boards:
+            b.recover_until=0
+            b.recoveries=0
         self.phase='ready'
         self.ready=set()
         self.times={}
@@ -96,7 +99,7 @@ class Party:
         if self.phase=='end':await self.send(p,**self.result)
 
     async def status(self):
-        states=[dict(b.public(clock()),ai=i>=self.humans,offline=p in self.missing,ready=i>=self.humans or p in self.ready)
+        states=[dict(b.public(clock()),recovery=max(0,b.recover_until-clock()),recoveries=b.recoveries,ai=i>=self.humans,offline=p in self.missing,ready=i>=self.humans or p in self.ready)
                 for i,(b,p) in enumerate(zip(self.boards,self.people+list(bots[self.humans-1:])))]
         await self.broadcast(type='status',states=states,playing=self.phase=='play',remaining=max(0,int(self.deadline-clock())))
 
@@ -109,7 +112,13 @@ class Party:
     async def move(self,i,m):
         b=self.boards[i]
         now=clock()
+        if b.recover_until:
+            return
         result=b.move(m,now)
+        if result and not b.lives and b.recoveries<2:
+            b.recoveries+=1
+            b.recover_until=now+5
+            result=('Hero recovery · 5 seconds',[])
         if not result:return
         if i<self.humans:await self.send(self.people[i],**b.snapshot(now,*result),seq=b.sequence)
         if not b.alive and b.lives:self.times[i]=now
@@ -162,6 +171,13 @@ class Party:
                         self.phase='closed'
                         await self.broadcast(type='error',message='Party expired or player disconnected')
                 elif self.phase=='play':
+                    for i,b in enumerate(self.boards):
+                        if b.recover_until and now>=b.recover_until:
+                            b.recover_until=0
+                            b.lives=1
+                            if i<self.humans:
+                                b.sequence+=1
+                                await self.send(self.people[i],**b.snapshot(now,'One life restored'),seq=b.sequence)
                     for i in random.sample(range(self.humans,4),4-self.humans):
                         if self.phase=='play' and now>=self.next[i]:await self.step(i)
                 if self.phase in ('play','ready') and now>=refresh:

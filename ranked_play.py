@@ -122,9 +122,10 @@ class RankBoard:
         if blocker is None or now < self.pass_until:
             self.remove(arrow, now)
             return 'Arrow released', []
+        was_red = arrow in self.red
         self.red.add(arrow)
         pair = (arrow, blocker)
-        if pair in self.collisions:
+        if was_red or pair in self.collisions:
             return 'Already blocked · no life lost', []
         self.collisions.add(pair)
         if now < self.immune_until:
@@ -208,6 +209,12 @@ class RankBoard:
 
     def move(self, message, now):
         result = self._apply_move(message, now)
+        if result:
+            while True:
+                ready = sorted(self.red.intersection(self.safe(now)))
+                if not ready: break
+                for arrow in ready:
+                    if arrow in self.alive: self.remove(arrow, now)
         if result and self.hero == 2 and self.used[1]:
             # Count each marked arrow once, even after it leaves the board.
             remaining = SKILLS[2][1][1]+5*self.bonus(1) - len(self.vision)
