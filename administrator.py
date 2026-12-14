@@ -252,9 +252,9 @@ def install(app):
         with connection() as c:
             actor = require_admin(c, arrow_admin187)
             now = datetime.now(timezone.utc)
-            return {'player': str(actor), 'categories': list(SLOTS), 'items': [
+            return {'player': str(actor), 'categories': [k for k in SLOTS if SLOTS[k]!='title'], 'items': [
                 dict(card(id, details, now), revision=revision)
-                for id, details, revision in c.execute('SELECT id,details,revision FROM arrow_market_items187 ORDER BY id')
+                for id, details, revision in c.execute('SELECT id,details,revision FROM arrow_market_items187 ORDER BY id') if details.get('category')!='Titles'
             ]}
 
     @app.post('/admin/api/items')
@@ -262,6 +262,8 @@ def install(app):
         with connection() as c:
             actor = require_admin(c, arrow_admin187)
             id = body.id or secrets.token_hex(16)
+            if body.item.category == "Titles":
+                raise HTTPException(400, "Titles are retired")
             item = body.item.model_dump(mode='json')
             if body.item.media:
                 media = c.execute('SELECT mime FROM arrow_market_media187 WHERE id=%s', (body.item.media,)).fetchone()

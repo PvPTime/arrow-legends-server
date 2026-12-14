@@ -92,7 +92,7 @@ def catalogue(c, player):
         ORDER BY m.id
     """, (player,)):
         item = card(id, details, now)
-        if item['available'] or owned:
+        if item['slot'] != 'title' and (item['available'] or owned):
             items.append(dict(item, owned=owned, acquired_at=purchased.isoformat() if purchased else None))
     return items
 
@@ -105,7 +105,7 @@ def buy(c, player, id, currency, expected=None):
     item = card(id, row[0], datetime.now(timezone.utc)) if row else None
     if c.execute('SELECT 1 FROM arrow_owned157 WHERE player=%s AND item=%s', (player, id)).fetchone():
         raise HTTPException(409, 'Already owned')
-    if not item or not item['available'] or item[currency + '_now'] is None:
+    if not item or item['slot']=='title' or not item['available'] or item[currency + '_now'] is None:
         raise HTTPException(400, 'Item or currency unavailable')
     price = item[currency + '_now']
     if expected is not None and price != expected:

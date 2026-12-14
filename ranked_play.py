@@ -14,7 +14,7 @@ with gzip.open(Path(__file__).with_name('ranked_boards.json.gz'), 'rt') as sourc
 # Level-one abilities, in game hero order. A target may take multiple taps.
 SKILLS = (
     (('burn', 1), ('release', 2), ('shield', 1), ('passive', 0)),
-    (('ice', 2), ('shield', 1), ('hint', 3), ('pass', 3)),
+    (('frostlink215', 2), ('shield', 1), ('hint', 3), ('pass', 3)),
     (('force', 1), ('hint', 5), ('guard_release', 4), ('release', 5)),
     (('soul', 1), ('judgement', 2), ('shield', 1), ('immune', 5)),
     (('heal', 1), ('force', 1), ('long_hint', 2), ('restore', 1)),
@@ -69,6 +69,8 @@ class RankBoard:
         self.red = set()
         self.vision = set()
         self.frozen = set()
+        self.frost_links = {}
+        self.frost_first = None
         self.permanent_hints = set()
         self.second_chance = 0
         self.ice_until = self.pass_until = self.immune_until = 0
@@ -88,6 +90,11 @@ class RankBoard:
 
     def remove(self, arrow, now, escape=True):
         self.alive.remove(arrow)
+        partner = self.frost_links.pop(arrow, None)
+        if partner is not None:
+            self.frost_links.pop(partner, None)
+            if escape and partner in self.alive:
+                self.remove(partner, now)
         if not escape:
             return
         self.escapes += 1
@@ -107,6 +114,20 @@ class RankBoard:
     def tap(self, arrow, now):
         if self.pending:
             mode, count, slot = self.pending
+            if mode == 'frostlink215':
+                if arrow in self.frost_links or arrow == self.frost_first:
+                    return 'Choose a different unlinked arrow', []
+                if self.frost_first is None:
+                    self.frost_first = arrow
+                else:
+                    first = self.frost_first
+                    self.frost_first = None
+                    if first not in self.alive:
+                        return 'Choose a new pair', []
+                    self.frost_links[first] = arrow
+                    self.frost_links[arrow] = first
+                self.pending = (mode, count-1, slot) if count > 1 else None
+                return 'Frost Link target confirmed', []
             if mode == "frozen212" and arrow in self.frozen:
                 return "Already frozen", []
             self.pending = (mode, count - 1, slot) if count > 1 and mode != 'area' else None
@@ -166,6 +187,9 @@ class RankBoard:
         e=self.bonus(slot)
         count+=e*((1,2,1,1),(1,1,2,2),(1,5,2,5),(1,1,1,3),(1,1,2,1),
                   (4,1,1,3),(1,3,1,3),(1,1,3,5),(1,2,2,2),(5,1,1,1))[self.hero][slot]
+        if self.hero == 1 and slot == 0:
+            count = 2*(1+e)
+            self.frost_first = None
         if self.hero == 7 and slot == 0:
             return "Second Chance activates automatically", []
         if self.hero == 7 and slot == 3:
@@ -175,7 +199,7 @@ class RankBoard:
         hints = []
         if mode == 'passive':
             return 'Rebirth activates automatically', []
-        if mode in ('burn', 'force', 'ice', 'judgement', 'area', 'guard_force', 'frozen212'):
+        if mode in ('burn', 'force', 'ice', 'judgement', 'area', 'guard_force', 'frozen212', 'frostlink215'):
             if mode == 'guard_force':
                 self.shields[slot] += 2
                 mode = 'force'
@@ -282,7 +306,7 @@ class RankBoard:
         self.red.intersection_update(self.alive)
         red = sorted(self.red)
         return dict(self.public(now), type='rank_state', vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
-                    shield_sources=self.shields[:], frozen=sorted(self.frozen & self.alive) if self.hero == 7 or self.ice_until > now else [],
+                    shield_sources=self.shields[:], frost_links=[[a,b] for a,b in self.frost_links.items() if a<b], frozen=sorted(self.frozen & self.alive) if self.hero == 7 or self.ice_until > now else [],
                     permanent_hints=sorted(self.permanent_hints & self.alive), second_chance_remaining=max(0,1+self.bonus(0)-self.second_chance) if self.hero == 7 else 0,
                     ice=max(0, self.ice_until-now), bypass=max(0, self.pass_until-now),
                     immunity=max(0, self.immune_until-now), notice=notice, hints=hints)
