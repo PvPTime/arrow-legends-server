@@ -8,7 +8,8 @@ class Ranked201(unittest.TestCase):
         for _ in range(30):
             puzzle,_=ranked_board(room)
             self.assertEqual(puzzle['shape'],'Arrow Legends')
-            self.assertEqual(len(puzzle['paths']),230)
+            self.assertEqual(len(puzzle['paths']),200)
+            self.assertEqual(puzzle['catalog'],224)
             seeds.add(puzzle['seed'])
         self.assertEqual(len(seeds),30)
 

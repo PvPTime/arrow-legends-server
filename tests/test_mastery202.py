@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from main import app
 from intelligence import connect
 from mastery202 import award,read
-from ranked_play import RankBoard,legends_board,SKILLS
+from ranked_play import RankBoard,legends_board,SKILLS,threshold216
 
 class Mastery(unittest.TestCase):
     def test_ledger(self):
@@ -24,16 +24,18 @@ class Mastery(unittest.TestCase):
         puzzle,blocks=legends_board(21)
         for hero in range(10):
             b=RankBoard(puzzle,blocks,hero)
-            for x,e,u in [(0,0,0),(1449,0,0),(1450,1,0),(6500,2,1),(27500,3,2),(62999,3,2),(63000,4,3),(999999999,4,3)]:
-                b.xp=x
-                self.assertEqual([b.bonus(i) for i in range(4)],[e,e,e,u])
+            for level,expected in [(1,[0,0,0,0]),(4,[1,0,0,0]),(7,[1,1,0,0]),
+                                   (10,[1,1,1,0]),(13,[1,1,1,1]),(16,[2,1,1,1]),
+                                   (19,[2,2,1,1]),(22,[2,2,2,1]),(30,[4,4,4,3])]:
+                b.xp=threshold216(level)
+                self.assertEqual([b.bonus(i) for i in range(4)],expected)
             for slot,(mode,_) in enumerate(SKILLS[hero]):
                 b=RankBoard(puzzle,blocks,hero)
                 b.xp=63000
                 b.lives=1
                 if mode=='reset':b.used[:2]=[True,True]
                 b.move(dict(seq=1,action='skill',value=slot),b.last_input+.1)
-                self.assertEqual(b.used[slot],mode!='passive',(hero,slot))
+                self.assertEqual(b.used[slot],mode not in ('passive','second_chance'),(hero,slot))
                 if (hero,slot)==(0,2):self.assertEqual(sum(b.shields),5)
-                if (hero,slot)==(7,3):self.assertEqual(b.pending[1],9)
+                if (hero,slot)==(7,3):self.assertEqual(b.pending[1],4)
                 if (hero,slot)==(9,3):self.assertEqual(b.lives,3)

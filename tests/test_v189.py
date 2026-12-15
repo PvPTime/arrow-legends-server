@@ -27,7 +27,7 @@ class Metrics(unittest.TestCase):
                     if kind=='reset':b.used[0]=True
                     b.move(dict(seq=1,action='skill',value=slot),1)
                     if b.pending:b.move(dict(seq=2,action='arrow',value=0),2)
-                    self.assertEqual(b.stats['casts'],int(kind!='passive'))
+                    self.assertEqual(b.stats['casts'],int(kind not in ('passive','second_chance')))
                     self.assertTrue(all(0<=x<=100 for x in score(Counter(b.summary(3),rounds=1))))
 
     def test_fireball(self):

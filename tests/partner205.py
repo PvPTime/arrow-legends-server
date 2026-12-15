@@ -1,6 +1,7 @@
 """Run from server root with PYTHONPATH=. python tests/partner205.py"""
 import asyncio,random
 from unittest.mock import patch
+from time import monotonic
 from coop203 import Party
 
 class Capture:
@@ -35,11 +36,14 @@ async def run():
     await r.handle('1',dict(type='rank_move',rank_id=rid,seq=seq,action='skill',value=skill))
     assert r.boards[0].used[skill]
    # Continue to a real result with virtual elapsed time.
-   for step in range(300):
+   for step in range(500):
     if r.phase=='end':break
     for i in range(4):
      if r.phase!='play':break
      b=r.boards[i]
+     if b.recover_until:
+      b.recover_until=monotonic()-1
+      b.recovery_tick(monotonic())
      if not b.alive or not b.lives:continue
      b.last_input-=3
      if i:await r.step(i)

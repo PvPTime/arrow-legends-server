@@ -59,13 +59,11 @@ class RankedPlayTests(unittest.TestCase):
         self.assertEqual(self.move('finish', True)[0], 'Move unavailable')
         self.assertEqual(len(self.board.alive), 6)
 
-    def test_collision_color_persists_after_blocker_releases(self):
+    def test_collision_color_persists_until_automatic_release(self):
         self.move('arrow', 0)
         self.assertEqual(self.board.snapshot(self.start)['red'], [0])
         self.move('arrow', 1)
-        self.assertIsNone(self.board.blocker(0, self.start))
-        self.assertEqual(self.board.snapshot(self.start)['red'], [0])
-        self.move('arrow', 0)
+        self.assertNotIn(0, self.board.alive)
         self.assertEqual(self.board.snapshot(self.start)['red'], [])
 
     def test_rate_limit_rejects_move_without_corrupting_sequence(self):

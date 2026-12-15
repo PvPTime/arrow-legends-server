@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from coop203 import winner,board,groups
+from coop203 import winner,board
 from prestige203 import threshold
 
 class Coop(unittest.TestCase):
@@ -12,9 +12,9 @@ class Coop(unittest.TestCase):
                                  ('1110',[2],1),('1110',[0,2],0),('0101',[1],0)]:
             self.assertEqual(outcome(hp,order),result)
     def test_sizes(self):
-        for k,size in [('story',80),('new',80),('legends',230)]:
+        for k in ('story','new','legends'):
             p,b=board(k,{})
-            self.assertEqual(len(b),size)
-        self.assertEqual(len(groups['story']),5000)
+            self.assertEqual(len(b),200)
+            self.assertEqual(p['catalog'],224)
     def test_curve(self):
         self.assertEqual([threshold(i)//75 for i in [2,5,10,20,30,50,100]],[20,200,870,3670,8400,23660,95590])

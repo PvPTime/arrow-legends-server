@@ -38,7 +38,7 @@ async def play():
         assert all(x['round']==number and x['puzzle']==boards[0]['puzzle'] for x in boards)
         rid=boards[0]['rank_id']
         count=len(boards[0]['puzzle']['paths'])
-        assert count == 230 and boards[0]['puzzle']['shape']=='Arrow Legends'
+        assert count == 200 and boards[0]['puzzle']['shape']=='Arrow Legends'
         _,blocks=parse_puzzle(boards[0]['puzzle'], count)
         for ws in clients:
             await ws.send(json.dumps(dict(type='ready',rank_id=rid)))

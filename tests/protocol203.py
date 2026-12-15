@@ -25,7 +25,8 @@ async def play(kind,difficulty,fixed):
         await send(b,token=tokens[1],hero=1,code=code)
         async def setup():
             x,y=await read(a,'board'),await read(b,'board')
-            assert x['puzzle']==y['puzzle'] and x['puzzle']['seed']==y['puzzle']['seed']
+            assert x['puzzle']==y['puzzle'] and len(x['puzzle']['paths'])==200
+            assert x['puzzle']['catalog']==224
             rid=x['rank_id']
             await send(a,type='ready',rank_id=rid)
             assert not (await read(b,'status',lambda m:m['states'][0]['ready']))['playing']
@@ -51,13 +52,18 @@ async def play(kind,difficulty,fixed):
         assert state['used'][3] and state['left']<size
         await read(b,'status',lambda m:m['states'][0]['left']==state['left'])
         async def lose(ws,seq,alive):
-            bad=[i for i in alive if alive.intersection(blocks[i])]
-            for i in bad[:3]:
+            red=set()
+            for i in range(5):
+                bad=next(i for i in alive-red if alive.intersection(blocks[i]))
+                red.add(bad)
                 seq+=1
-                s=await move(ws,seq,i)
-            assert not s['lives']
+                s=await move(ws,seq,bad)
+                if not s['lives'] and i<4:
+                    s=await read(ws,'rank_state',lambda m:m['lives']==1)
+                    seq=s['seq']
+            assert not s['lives'] and not s['recovery']
         await lose(b,0,set(range(size)))
-        if kind=='new':
+        if kind=='new' and difficulty=='normal':
             alive=set(state['alive'])
             seq=2
             while alive:
@@ -68,7 +74,7 @@ async def play(kind,difficulty,fixed):
             await read(b,'status',lambda m:m['states'][0]['left']==0)
         else:await lose(a,2,set(state['alive']))
         x,y=await read(a,'end'),await read(b,'end')
-        assert x==y and x['winner']==int(kind!='new') and not x['rated']
+        assert x==y and x['winner']==int(kind!='new' or difficulty!='normal') and not x['rated']
         for ws in (a,b):await send(ws,type='rematch',rank_id=rid)
         new,puzzle2=await setup()
         assert rid!=new and puzzle2!=puzzle

@@ -169,7 +169,7 @@ async def one_on_one(tokens, players):
             assert (first['hero'], second['hero'])==(0,1)
             assert rank_id!=old_id
             count=len(first['puzzle']['paths'])
-            assert count == 230
+            assert count == 200
             _, blockers=parse_puzzle(first['puzzle'], count)
             initial=next(i for i, hits in enumerate(blockers) if not hits)
             await send(host,'start',level=102,puzzle={'w':1,'h':1,'paths':[]})
