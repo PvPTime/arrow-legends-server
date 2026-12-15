@@ -262,7 +262,7 @@ class LegacyMigrationTest(unittest.TestCase):
                     self.assertEqual(c.execute('SELECT item FROM arrow_owned157').fetchone()[0], 'royal_dawn')
                     self.assertEqual(c.execute('SELECT rating FROM arrow_rank157').fetchone()[0], 1470)
                     self.assertEqual(c.execute('SELECT revision,claims,reward_xp FROM arrow_royal182').fetchone(), (9,['first_win'],0))
-                    self.assertEqual(c.execute('SELECT count(*) FROM arrow_market_items187').fetchone()[0], 12)
+                    self.assertEqual(c.execute('SELECT count(*) FROM arrow_market_items187').fetchone()[0], 13)
         finally:
             with connection() as c:
                 c.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(namespace)))
