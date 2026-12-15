@@ -11,12 +11,13 @@ from marketplace import migrate as migrate_market
 from administrator import install as install_admin
 from payments import install as install_payments
 from ranked_play import RankBoard, ranked_board
+from competitive224 import check_catalog
 app=FastAPI()
 rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V202 ready'}
+def health(): return {'status':'Arrow Legends V224 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -248,10 +249,13 @@ def guest_account(body: GuestRequest):
         with psycopg.connect(dsn,connect_timeout=10) as conn:
             row=find_account(conn,digest)
             if not row:
-                ensure_accounts(conn)
-                row=find_account(conn,digest)
-            if not row:
-                row=conn.execute('INSERT INTO arrow_guest_accounts (credential_hash) VALUES (%s) RETURNING player_id, false',(digest,)).fetchone()
+                # Startup owns schema changes. Concurrent registrations for the
+                # same credential return the same existing or newly created account.
+                row=conn.execute('''INSERT INTO arrow_guest_accounts (credential_hash)
+                    VALUES (%s) ON CONFLICT (credential_hash) DO NOTHING
+                    RETURNING player_id, false''',(digest,)).fetchone()
+                if not row:
+                    row=find_account(conn,digest)
             return {'player_id':str(row[0]),'linked':row[1]}
     except psycopg.Error:
         raise HTTPException(503,'Account database unavailable')
@@ -498,6 +502,7 @@ install_royal(app, lookup_player, blocked)
 
 @app.on_event('startup')
 def migrate187():
+    check_catalog()
     if not os.getenv('DATABASE_URL'):
         return
     with psycopg.connect(os.environ['DATABASE_URL'], connect_timeout=10) as conn:

@@ -200,6 +200,7 @@ class Practice(BaseModel):
 def practice(app,lookup):
     import hashlib,json,secrets
     from team import parse_puzzle
+    from competitive224 import ARROWS, board as competitive_board
     approved=set(Path(__file__).with_name('practice189.sha256').read_text().splitlines())
     approved.update(Path(__file__).with_name('legends197.sha256').read_text().splitlines())
     approved.update(Path(__file__).with_name('shapes198.sha256').read_text().splitlines())
@@ -212,12 +213,21 @@ def practice(app,lookup):
             expected=100
             if q.mode=='Battle AI':
                 expected=len(q.board.get('paths',[]))
-                if expected not in (80,230,250):raise ValueError('Unknown practice size')
+                if expected not in (80,ARROWS,230,250):raise ValueError('Unknown practice size')
             puzzle,blocks=parse_puzzle(q.board,expected)
         except (TypeError,ValueError):raise HTTPException(422)
         layout=[puzzle['w'],puzzle['h'],[[path['dir'],path['cells'],path['ultra']] for path in puzzle['paths']]]
         signature=hashlib.sha256(json.dumps(layout,separators=(',',':')).encode()).hexdigest()
-        if q.mode=='Battle AI' and signature not in approved:raise HTTPException(422,'Unknown practice board')
+        if q.mode=='Battle AI':
+            if expected == ARROWS:
+                try:
+                    official, _ = competitive_board(q.board.get('boardId'))
+                except ValueError:
+                    raise HTTPException(422,'Unknown practice board')
+                if any(puzzle[field]!=official[field] for field in ('w','h','paths')):
+                    raise HTTPException(422,'Unknown practice board')
+            elif signature not in approved:
+                raise HTTPException(422,'Unknown practice board')
         digest=hashlib.sha256(json.dumps([q.mode,q.hero,signature]).encode()).hexdigest()
         with connect() as c:
             if not q.ticket:

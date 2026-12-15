@@ -356,11 +356,5 @@ def legends_board(index):
 
 
 def ranked_board(room):
-    deck = room.setdefault('legends_deck', [])
-    if not deck:
-        deck.extend(range(5000))
-        RANDOM.shuffle(deck)
-        if deck[-1] == room.get('last_legends'):
-            deck[0], deck[-1] = deck[-1], deck[0]
-    room['last_legends'] = deck.pop()
-    return legends_board(room['last_legends'])
+    from competitive224 import draw
+    return draw(room)

@@ -1,27 +1,18 @@
 """Unrated one- or two-human parties. One process owns the sockets and authoritative boards."""
-import asyncio, json, random, secrets, zipfile, logging
+import asyncio, json, random, secrets, logging
 from time import monotonic as clock
-from pathlib import Path
 from fastapi import WebSocket, WebSocketDisconnect
-from team import parse_puzzle, AI_PROFILES, integer
+from team import AI_PROFILES, integer
 from ranked_play import RankBoard, ranked_board
 import mastery202
 
-catalog=zipfile.ZipFile(Path(__file__).with_name('practice203.dat'))
-groups={k:[n for n in catalog.namelist() if n.startswith(k)] for k in ('new','story')}
-bots=('ally','bot1','bot2')
+bots = ('ally', 'bot1', 'bot2')
 
-def board(kind,pool):
-    if kind=='legends':return ranked_board(pool)
-    deck=pool.setdefault(kind,[])
-    if not deck:
-        deck.extend(groups[kind])
-        random.shuffle(deck)
-    level,seed,w,h,rows=json.loads(catalog.read(deck.pop()))
-    paths=[dict(dir=d,cells=c,ultra=u,shapeColor=color) for d,c,u,color in rows]
-    puzzle,blocks=parse_puzzle(dict(w=w,h=h,paths=paths),80)
-    puzzle.update(shape='New Shapes' if kind=='new' else 'Story Shapes',seed=seed,storyLevel=level)
-    return puzzle,blocks
+
+def board(kind, pool):
+    # Accept the existing selectors on older clients.
+    return ranked_board(pool)
+
 
 def winner(boards,times):
     # A lone finisher must beat the other side's first finisher.
