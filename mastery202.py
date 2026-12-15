@@ -31,11 +31,14 @@ def read(players):
         c.execute("CREATE TABLE IF NOT EXISTS arrow_build217(player bigint, hero smallint, choices jsonb NOT NULL, PRIMARY KEY(player,hero))")
         for p,h,b in c.execute('SELECT player,hero,choices FROM arrow_build217 WHERE player=ANY(%s)',(ids,)):
             rows[str(p)]['builds'][h]=b
+        from skins232 import public
+        for player in rows: rows[player]['skins']=public(c,player)
         return [rows[str(p)] for p in players]
 
 def equip(board,account):
     board.name=account['name']
     board.xp=account['xp'].get(board.hero,0)
+    board.skin232=account.get('skins',{}).get(str(board.hero))
     board.choices217=account.get('builds',{}).get(board.hero)
 
 

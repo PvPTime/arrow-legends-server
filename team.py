@@ -85,11 +85,12 @@ class Seat:
     collisions: set = field(default_factory=set)
     next_move: float = 0
     xp: int = 0
+    skin232: dict | None = None
 
     def public(self):
         return {
             'slot': self.slot, 'name': self.name, 'hero': self.hero,
-            'xp': self.xp, 'ai': self.ws is None, 'alive': sorted(self.alive),
+            'xp': self.xp, 'skin232': self.skin232, 'ai': self.ws is None, 'alive': sorted(self.alive),
             'lives': self.lives, 'shield': self.shield, 'immune': self.immune,
             'status': self.status,
         }
@@ -352,7 +353,9 @@ def install(app, lookup_player, can_pair, profile_names, party_players):
             names = await run_in_threadpool(profile_names, player, player)
             name = names.get(player, 'Player #' + player)
             import mastery202
-            xp=(await run_in_threadpool(mastery202.read,[player]))[0]['xp'].get(hero,0)
+            account=(await run_in_threadpool(mastery202.read,[player]))[0]
+            xp=account['xp'].get(hero,0)
+            skin232=account.get('skins',{}).get(str(hero))
             action = request.get('type')
             if action == 'create':
                 mode, difficulty = request.get('mode'), request.get('difficulty')
@@ -363,7 +366,7 @@ def install(app, lookup_player, can_pair, profile_names, party_players):
                 code = str(secrets.randbelow(900000) + 100000)
                 while code in rooms:
                     code = str(secrets.randbelow(900000) + 100000)
-                seat = Seat(0, name, hero, ws, player,xp=xp)
+                seat = Seat(0, name, hero, ws, player,xp=xp,skin232=skin232)
                 room = rooms[code] = active[player] = TeamRoom(code, mode, difficulty, seat, retire)
                 async with room.lock:
                     await room.send(seat, {'type': 'joined', 'slot': 0})
@@ -391,7 +394,7 @@ def install(app, lookup_player, can_pair, profile_names, party_players):
                             raise ValueError('Room unavailable for this account.')
                     if candidate.phase != 'lobby' or player in active:
                         raise ValueError('Account already in a team lobby.')
-                    seat = Seat(slot, name, hero, ws, player,xp=xp)
+                    seat = Seat(slot, name, hero, ws, player,xp=xp,skin232=skin232)
                     candidate.seats[slot] = seat
                     active[player] = room = candidate
                     await room.send(seat, {'type': 'joined', 'slot': slot})

@@ -327,7 +327,7 @@ class RankBoard:
         return 'Move unavailable', []
 
     def public(self, now):
-        return dict(hero=self.hero,xp=self.xp,name=self.name, alive=sorted(self.alive), left=len(self.alive),
+        return dict(hero=self.hero,xp=self.xp,name=self.name,skin232=getattr(self,'skin232',None), alive=sorted(self.alive), left=len(self.alive),
                     lives=self.lives, recovery=max(0,self.recover_until-now), recoveries=self.recoveries, shield=sum(self.shields), immune=self.immune_until > now)
 
     def snapshot(self, now, notice='', hints=()):

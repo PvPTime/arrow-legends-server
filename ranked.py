@@ -61,7 +61,7 @@ class Request(BaseModel):
  action:str=Field(default='status',pattern='^(status|buy|catalogue)$')
  item:str=Field(default='',max_length=64)
  currency:str=Field(default='',max_length=4)
- expected_price:int|None=Field(default=None,strict=True,ge=1,le=10000000)
+ expected_price:int|None=Field(default=None,strict=True,ge=0,le=10000000)
 def install(app,lookup):
  @app.post('/ranked157')
  def endpoint(body:Request):

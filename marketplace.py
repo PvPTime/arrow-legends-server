@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 from psycopg.types.json import Jsonb
 
 SLOTS = {
-    'Hero skins': 'skin', 'Profile pictures': 'picture', 'Profile frames': 'frame',
+    'Hero skins': 'skin', 'Profile backgrounds': 'profile_background', 'Profile pictures': 'picture', 'Profile frames': 'frame',
     'Menu backgrounds': 'menu', 'Battle backgrounds': 'environment', 'Animated backgrounds': 'menu',
     'Music and soundtracks': 'music', 'Arrow skins': 'arrow', 'Arrow release effects': 'trail',
     'Recovery Designs': 'recovery', 'Victory animations': 'victory', 'Titles': 'title', 'Seasonal cosmetics': 'seasonal',
@@ -33,7 +33,11 @@ class Item(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=100)
     description: str = Field(default='', max_length=2000)
-    category: str
+    category: str = Field(min_length=1, max_length=64)
+    category_slot: str | None = None
+    hero: int | None = Field(default=None, ge=0, le=9, strict=True)
+    animation: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
+    free: bool = False
     rarity: Literal['Common', 'Rare', 'Epic', 'Legendary'] = 'Common'
     media: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
     gold: int = Field(strict=True, ge=1, le=10000000)
@@ -49,7 +53,7 @@ class Item(BaseModel):
 
     @model_validator(mode='after')
     def validate_schedule(self):
-        if self.category not in SLOTS:
+        if self.category not in SLOTS and self.category_slot not in set(SLOTS.values())-{'title'}:
             raise ValueError('Unknown category')
         if self.release and self.expires and self.release >= self.expires:
             raise ValueError('Expiration must follow release')
@@ -64,10 +68,19 @@ MIGRATION = Path(__file__).with_name('migrations') / '187_marketplace.sql'
 def migrate(c):
     c.execute('SELECT pg_advisory_xact_lock(187001)')
     c.execute(MIGRATION.read_text())
+    c.execute(MIGRATION.with_name('232_hero_skins.sql').read_text())
+    phoenix = Item(name='Crimson Inferno', description='Animated Phoenix head movement and matching crimson ability effects.',
+                   category='Hero skins', hero=0, free=True, rarity='Legendary', gold=1, published=True, featured=True)
+    c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s) ON CONFLICT DO NOTHING',
+              ('crimson_inferno232', Jsonb(phoenix.model_dump(mode='json'))))
     for id, name, category, gold, _ in LEGACY:
         details = Item(name=name, category=category, gold=gold, gems=gold * 5, published=True, featured=True)
         c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s) ON CONFLICT DO NOTHING',
                   (id, Jsonb(details.model_dump(mode='json'))))
+
+
+def slot_of(item):
+    return SLOTS.get(item.category, item.category_slot)
 
 
 def card(id, details, now):
@@ -75,10 +88,12 @@ def card(id, details, now):
     available = not item.retired and item.published and (not item.release or item.release <= now) and (not item.expires or now < item.expires)
     discount = item.discount if item.discount and item.discount_start <= now < item.discount_end else 0
     result = item.model_dump(mode='json')
-    result.update(id=id, slot=SLOTS[item.category], available=available,
+    result.update(id=id, slot=slot_of(item), available=available,
                   asset=next((row[4] for row in LEGACY if row[0] == id), None),
-                  gold_now=max(1, (item.gold * (100 - discount) + 99) // 100),
-                  gems_now=max(1, (item.gems * (100 - discount) + 99) // 100) if item.gems else None)
+                  gold_now=None if item.free else max(1, (item.gold * (100 - discount) + 99) // 100),
+                  gems_now=max(1, (item.gems * (100 - discount) + 99) // 100) if item.gems and not item.free else None)
+    if result['hero'] is None:
+        result['hero'] = {'inferno_phoenix':0,'dark_anubis':3,'eternal_skin':9}.get(id)
     return result
 
 
@@ -105,8 +120,13 @@ def buy(c, player, id, currency, expected=None):
     item = card(id, row[0], datetime.now(timezone.utc)) if row else None
     if c.execute('SELECT 1 FROM arrow_owned157 WHERE player=%s AND item=%s', (player, id)).fetchone():
         raise HTTPException(409, 'Already owned')
-    if not item or item['slot']=='title' or not item['available'] or item[currency + '_now'] is None:
+    if not item or item['slot']=='title' or not item['available'] or (not item['free'] and item[currency + '_now'] is None):
         raise HTTPException(400, 'Item or currency unavailable')
+    if item['free']:
+        if expected not in (None,0):
+            raise HTTPException(409,'Price changed. Refresh the Marketplace.')
+        c.execute('INSERT INTO arrow_owned157 VALUES (%s,%s)', (player,id))
+        return
     price = item[currency + '_now']
     if expected is not None and price != expected:
         raise HTTPException(409, 'Price changed. Refresh the Marketplace before purchasing.')

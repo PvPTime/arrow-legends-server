@@ -17,7 +17,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'Arrow Legends V224 ready'}
+def health(): return {'status':'HOTEM: Arrows V232 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -82,9 +82,9 @@ async def socket(ws:WebSocket):
                     if ws in queue: continue
                     player=await run_in_threadpool(lookup_player,m.get('token'),True)
                     if not player:
-                        await ws.send_json({'type':'error','message':'Link your Google account to play Solo Ranked'});continue
+                        await ws.send_json({'type':'error','message':'Link your Google account to play HOTEM League'});continue
                     if m.get('rank_protocol') != 187:
-                        await ws.send_json({'type':'error','message':'Refresh Arrow Legends to play verified Solo Ranked'});continue
+                        await ws.send_json({'type':'error','message':'Refresh HOTEM: Arrows to play verified HOTEM League'});continue
                     hero=m.get('hero')
                     if not player or type(hero) is not int or not 0<=hero<10:
                         await ws.send_json({'type':'error','message':'Guest account required'});continue
@@ -188,7 +188,16 @@ async def socket(ws:WebSocket):
                     if winner:
                         await finish_round(room,winner)
             elif t=='progress' and phase=='playing' and not room.get('auto'):
-                room['progress'][role]={k:m.get(k) for k in ('hero','left','lives')};await other.send_json(m)
+                room['progress'][role]={k:m.get(k) for k in ('hero','left','lives')}
+                appearances=room.setdefault('skins232',{})
+                if role not in appearances:
+                    try:
+                        account=(await run_in_threadpool(mastery202.read,[room['players'][0 if role=='host' else 1]]))[0]
+                        appearances[role]=account.get('skins',{})
+                    except (KeyError, ValueError, psycopg.Error):
+                        appearances[role]={}
+                m['skin232']=appearances[role].get(str(m.get('hero')))
+                await other.send_json(m)
             elif t=='finish' and phase=='playing' and not room.get('auto') and type(m.get('success')) is bool:
                 await finish_round(room,role if m['success'] else ('guest' if role=='host' else 'host'))
             elif t=='replay' and phase=='finished':
@@ -523,3 +532,6 @@ import coop203
 coop203.install(app,lookup_player,can_pair)
 
 mastery202.install_build217(app,lookup_player)
+
+from skins232 import install as install_skins232
+install_skins232(app,lookup_player)

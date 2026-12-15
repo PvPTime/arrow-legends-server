@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from marketplace import Item, SLOTS, card
+from marketplace import slot_of, Item, SLOTS, card
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).with_name('admin187')
@@ -267,8 +267,16 @@ def install(app):
             item = body.item.model_dump(mode='json')
             if body.item.media:
                 media = c.execute('SELECT mime FROM arrow_market_media187 WHERE id=%s', (body.item.media,)).fetchone()
-                if not media or (media[0] == 'audio/mpeg') != (SLOTS[body.item.category] == 'music'):
+                if not media or (media[0] == 'audio/mpeg') != (slot_of(body.item) == 'music'):
                     raise HTTPException(400, 'Media does not match category')
+            if body.item.animation:
+                animation = c.execute('SELECT mime FROM arrow_market_media187 WHERE id=%s', (body.item.animation,)).fetchone()
+                if not animation or animation[0] not in ('image/gif','image/webp','image/png'):
+                    raise HTTPException(400, 'Animation must be an uploaded GIF, WebP or PNG')
+            if slot_of(body.item)=='skin' and body.item.hero is None and not body.id:
+                raise HTTPException(400, 'Select the hero for this skin')
+            if id=='crimson_inferno232' and body.item.hero != 0:
+                raise HTTPException(400, 'Crimson Inferno belongs to Phoenix')
             if body.item.retired:
                 raise HTTPException(400, 'Use the lifecycle action')
             previous = None
@@ -278,9 +286,11 @@ def install(app):
                     raise HTTPException(404, 'Item not found')
                 if previous[1] != body.revision:
                     raise HTTPException(409, 'Item changed. Reload the item before editing.')
+                if previous[0].get('hero') is not None and previous[0]['hero'] != body.item.hero:
+                    raise HTTPException(400, 'Existing skins must retain their hero')
                 if previous[0].get('retired'):
                     raise HTTPException(409, 'Restore this item before editing')
-                if SLOTS[previous[0]['category']] != SLOTS[body.item.category]:
+                if slot_of(Item.model_validate(previous[0])) != slot_of(body.item):
                     raise HTTPException(400, 'Existing items must retain their equipment slot')
                 c.execute('UPDATE arrow_market_items187 SET details=%s,revision=revision+1 WHERE id=%s', (Jsonb(item), id))
             else:
