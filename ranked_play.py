@@ -20,7 +20,7 @@ SKILLS = (
     (('soul', 1), ('judgement', 2), ('shield', 1), ('immune', 5)),
     (('heal', 1), ('force', 1), ('long_hint', 2), ('restore', 1)),
     (('hint', 8), ('force', 1), ('reset', 1), ('release', 5)),
-    (('force', 2), ('shadow_hunt', 2), ('guard_force', 2), ('force', 5)),
+    (('force', 2), ('shadow_hunt', 2), ('guard_force', 2), ('force', 3)),
     (('second_chance', 0), ('heal', 1), ('hint', 3), ('frozen212', 1)),
     (('shield', 2), ('area', 2), ('long_hint', 3), ('area', 3)),
     (('hint', 5), ('shield', 2), ('force', 1), ('life_release', 1)),
