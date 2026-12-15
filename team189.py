@@ -1,3 +1,4 @@
+import combo234
 """One event loop per arena, as with the existing private rooms."""
 import mastery202
 import asyncio, secrets, logging
@@ -79,8 +80,12 @@ class Series:
             except Exception:
                 logging.exception('Team settlement failed')
                 message='Could not save this match'
-        for p in self.players:
-            await self.send(p,type='end',winner=win,message=message,score=self.score,rated=rated)
+        combos=[self.boards[p].combo234.summary() for p in self.players] if self.started else None
+        if combos:
+            await asyncio.to_thread(combo234.save_match,'Ranked',self.players,combos)
+        for i,p in enumerate(self.players):
+            payload={'combo234':combos[i]} if combos else {}
+            await self.send(p,type='end',winner=win,message=message,score=self.score,rated=rated,**payload)
             self.active.pop(p,None)
 
     async def resolve(self,side):

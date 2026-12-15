@@ -1,3 +1,4 @@
+from combo234 import Combo
 """Server-owned Solo Ranked boards and hero mastery rules."""
 import gzip
 import json
@@ -100,6 +101,8 @@ class RankBoard:
         self.escapes = 0
         self.pending = None
         self.sequence = 0
+        self.combo234 = Combo()
+        self.shadow_charge234 = False
         self.budget = 8.0
         self.last_input = monotonic()
 
@@ -119,6 +122,7 @@ class RankBoard:
                 self.remove(partner, now)
         if not escape:
             return
+        self.combo234.released += 1
         self.escapes += 1
         if self.soul and self.escapes % 10 == 0:
             self.soul -= 1
@@ -172,8 +176,10 @@ class RankBoard:
 
         blocker = self.blocker(arrow, now)
         if blocker is None or now < self.pass_until:
+            self.combo234.attempt(True)
             self.remove(arrow, now)
             return 'Arrow released', []
+        self.combo234.attempt(False)
         was_red = arrow in self.red
         self.red.add(arrow)
         pair = (arrow, blocker)
@@ -269,8 +275,10 @@ class RankBoard:
             if mode == 'long_hint':
                 hints.sort(key=lambda i: -len(self.paths[i]['cells']))
             hints = hints[:count]
-            if not hints:
+            if not hints and mode != 'shadow_hunt':
                 return 'No eligible arrows', []
+            if mode == 'shadow_hunt':
+                self.shadow_charge234 = True
         if self.hero==5 and slot==0:self.shields[slot]+=min(2,e)
         if (self.hero, slot) in ((4,2),(7,2),(6,1),(8,2)):
             self.permanent_hints.update(hints)
@@ -320,6 +328,17 @@ class RankBoard:
             self.pending = None
             return 'Targeting cancelled', []
         if type(value) is int:
+            if action == 'shadow_drag':
+                if self.hero != 6 or self.pending or value not in self.alive:
+                    return 'Shadow Hunt target unavailable', []
+                hints = []
+                if not self.used[1]:
+                    _, hints = self.ability(1, now)
+                if not self.shadow_charge234:
+                    return 'Shadow Hunt charge spent', []
+                self.shadow_charge234 = False
+                self.remove(value, now, escape=False)
+                return 'Shadow Hunt destroyed an arrow', hints
             if action == 'arrow' and value in self.alive:
                 return self.tap(value, now)
             if action == 'skill' and 0 <= value <= 3:
@@ -333,7 +352,7 @@ class RankBoard:
     def snapshot(self, now, notice='', hints=()):
         self.red.intersection_update(self.alive)
         red = sorted(self.red)
-        return dict(self.public(now), type='rank_state', vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
+        return dict(self.public(now), type='rank_state', shadow_charge234=self.shadow_charge234, combo234=self.combo234.summary(), vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
                     shield_sources=self.shields[:], frost_links=[[a,b] for a,b in self.frost_links.items() if a<b], frozen=sorted(self.frozen & self.alive) if self.hero == 7 or self.ice_until > now else [],
                     permanent_hints=sorted(self.permanent_hints & self.alive), second_chance_remaining=max(0,1+self.bonus(0)-self.second_chance) if self.hero == 7 else 0,
                     ice=max(0, self.ice_until-now), bypass=max(0, self.pass_until-now),

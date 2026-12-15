@@ -1,3 +1,4 @@
+import combo234
 import intelligence, team189, mastery202
 import asyncio
 from starlette.concurrency import run_in_threadpool
@@ -54,11 +55,15 @@ async def finish_round(room, winner, forfeit=False):
     room['phase'] = 'settling'
     result = dict(type='result', winner=winner, score=room.get('score'), double_loss=winner is None, forfeit=forfeit)
     await run_in_threadpool(save_match, dict(room), winner or 'both_loss')
+    combos={}
+    if room.get('auto') and room.get('boards') and room.get('progress'):
+        combos={role:b.combo234.summary() for role,b in room['boards'].items()}
+        await run_in_threadpool(combo234.save_match,'Ranked',room['players'],[combos['host'],combos['guest']])
     if room['phase'] == 'settling':
         room['phase'] = 'finished'
     for role in ('host', 'guest'):
         try:
-            await room[role].send_json(result)
+            await room[role].send_json(dict(result,combo234=combos[role]) if role in combos else result)
         except (WebSocketDisconnect, RuntimeError):
             pass
 
@@ -535,3 +540,5 @@ mastery202.install_build217(app,lookup_player)
 
 from skins232 import install as install_skins232
 install_skins232(app,lookup_player)
+
+combo234.install(app,lookup_player)

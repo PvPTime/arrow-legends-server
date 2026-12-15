@@ -1,3 +1,4 @@
+import combo234
 import os
 import mastery202
 from collections import Counter
@@ -11,6 +12,7 @@ from ranked_play import RankBoard
 
 def migrate(c):
     mastery202.migrate(c)
+    combo234.migrate(c)
     c.execute(Path(__file__).with_name('migrations').joinpath('189.sql').read_text())
 
 def connect():
@@ -54,6 +56,11 @@ class MeasuredBoard(RankBoard):
                 s['lost']+=1
                 self.recovering=True
                 if notice.startswith('Phoenix'):s['recoveries']+=1;self.recovering=False
+        if notice=='Shadow Hunt destroyed an arrow':
+            s['destroyed']+=1
+            if not used[1]:
+                s['casts']+=1
+                self.warned.update(hints)
         if notice in ('Ability activated','Choose an arrow') or (not used[3] and self.used[3]):
             s['casts']+=1
             if self.hero==6 and m.get('value')==1:self.warned.update(hints)
@@ -78,7 +85,7 @@ class MeasuredBoard(RankBoard):
             s['routes']+=len(unlocked)
             s['assisted']+=len(removed)
             if active and active[0] in ('burn','judgement'):s['destroyed']+=len(removed)
-        s['released']+=len(removed)-(len(removed) if active and active[0] in ('burn','judgement') else 0)
+        s['released']+=len(removed)-(len(removed) if active and active[0] in ('burn','judgement') else int(notice=='Shadow Hunt destroyed an arrow'))
         s['opened']+=len(unlocked)
         s['blockers']+=sum(any(i in self.blockers[j] for j in self.alive) for i in removed)
         if removed and self.recovering:
@@ -196,6 +203,7 @@ class Practice(BaseModel):
     ticket:str=Field(default='',max_length=48)
     moves:list[tuple[int,str,int]]=Field(default_factory=list,max_length=500)
     won:bool=False
+    track_combo234:bool=False
 
 def practice(app,lookup):
     import hashlib,json,secrets
@@ -248,7 +256,9 @@ def practice(app,lookup):
                 if not prev<=ms<=float(row[0])*1000+4000:raise HTTPException(422)
                 prev=ms
                 b.move(dict(seq=seq,action=action,value=value),ms/1000)
-            if not b.stats['correct'] or (q.won and q.mode=='Battle AI' and b.alive):raise HTTPException(422)
+            competitive_ai = q.mode == 'Battle AI' and q.track_combo234
+            participated = b.stats['correct'] or (competitive_ai and b.combo234.mistakes)
+            if not participated or (q.won and q.mode=='Battle AI' and b.alive):raise HTTPException(422)
             if q.mode=='Battle AI' and not q.won and b.lives and (row[0]<10 or not b.alive):
                 raise HTTPException(422,'Incomplete replay')
             if c.execute("""SELECT count(*) FROM arrow_performance189 WHERE player=%s AND mode=%s
@@ -258,4 +268,7 @@ def practice(app,lookup):
                        WHERE arrow_attempt189.played<now()-interval '10 minutes' RETURNING player""",
                        (p,digest)).fetchone():raise HTTPException(409,'Repeated puzzle')
             record(c,p,q.mode,q.ticket,q.hero,q.won,[b.summary(max(prev/1000,float(row[0])))])
-            return dict(saved=True)
+            stats=b.combo234.summary()
+            if competitive_ai:
+                combo234.save(c,p,'Battle AI',stats)
+            return dict(saved=True,combo234=stats)

@@ -1,3 +1,4 @@
+import combo234
 """Unrated one- or two-human parties. One process owns the sockets and authoritative boards."""
 import asyncio, json, random, secrets, logging
 from time import monotonic as clock
@@ -88,7 +89,7 @@ class Party:
         await self.send(p,type='board',seat=i,puzzle=self.puzzle,hero=b.hero,xp=b.xp,round=1,score=[0,0],
                         difficulty=self.diff,code=self.code)
         if b.sequence:await self.send(p,**b.snapshot(clock()),seq=b.sequence)
-        if self.phase=='end':await self.send(p,**self.result)
+        if self.phase=='end':await self.send(p,**self.result,combos234=self.combos234)
 
     async def status(self):
         states=[dict(b.public(clock()),recovery=max(0,b.recover_until-clock()),recoveries=b.recoveries,ai=i>=self.humans,offline=p in self.missing,ready=i>=self.humans or p in self.ready)
@@ -99,7 +100,9 @@ class Party:
         self.phase='end'
         self.deadline=clock()+90
         self.result=dict(type='end',winner=side,message=message,rated=False,score=[int(side==0),int(side==1)])
-        await self.broadcast(**self.result)
+        self.combos234=[board.combo234.summary() for board in self.boards[:self.humans]]
+        await asyncio.to_thread(combo234.save_match,'Battle AI',self.people,self.combos234)
+        await self.broadcast(**self.result,combos234=self.combos234)
 
     async def move(self,i,m):
         b=self.boards[i]
