@@ -6,6 +6,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from team import AI_PROFILES, integer
 from ranked_play import RankBoard, ranked_board
 from competitive224 import draw
+import battle235
 import mastery202
 
 bots = ('ally', 'bot1', 'bot2')
@@ -13,6 +14,8 @@ bots = ('ally', 'bot1', 'bot2')
 
 def board(kind, pool):
     # Accept the existing selectors on older clients.
+    if kind == 'battle235':
+        return battle235.draw(pool)
     return ranked_board(pool) if kind == 'ranked' else draw(pool)
 
 
@@ -33,7 +36,7 @@ class Party:
         self.kind=m.get('kind')
         self.diff=m.get('difficulty')
         self.ai=m.get('bots')
-        if (self.kind not in ('story','new','legends','ranked') or self.diff not in AI_PROFILES or self.diff=='easy'
+        if (self.kind not in ('story','new','legends','ranked','battle235') or self.diff not in AI_PROFILES or self.diff=='easy'
             or not isinstance(self.ai,list) or len(self.ai)!=2 or not all(integer(k,0,9) for k in self.ai)):raise ValueError
         self.humans=1 if m.get('solo') is True else 2
         if self.humans==1:

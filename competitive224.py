@@ -48,9 +48,13 @@ def board(index):
     if type(index) is not int or not 0 <= index < SIZE:
         raise ValueError('Unknown competitive puzzle')
     data = shard(index // SHARD_SIZE).read(str(index))
+    return decode(data, ARROWS, 224, index)
+
+
+def decode(data, count, catalog, index):
     seed, w, h, ultra, family = HEADER.unpack_from(data)
     cursor, paths = HEADER.size, []
-    for i in range(ARROWS):
+    for i in range(count):
         x, y, meta = data[cursor:cursor + 3]
         cursor += 3
         length, direction = meta >> 2, meta & 3
@@ -64,9 +68,9 @@ def board(index):
         paths.append({'dir': DIRECTIONS[direction], 'cells': cells, 'ultra': i == ultra})
     if cursor != len(data):
         raise ValueError('Invalid competitive board record')
-    puzzle, blockers = parse_puzzle(dict(w=w, h=h, paths=paths), ARROWS)
+    puzzle, blockers = parse_puzzle(dict(w=w, h=h, paths=paths), count)
     puzzle.update(shape='Arrow Legends', silhouette=family_names()[family],
-                  catalog=224, boardId=index, seed=seed)
+                  catalog=catalog, boardId=index, seed=seed)
     return puzzle, blockers
 
 
