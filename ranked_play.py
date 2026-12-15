@@ -357,4 +357,4 @@ def legends_board(index):
 
 def ranked_board(room):
     from competitive224 import draw
-    return draw(room)
+    return draw(room, ranked=True)

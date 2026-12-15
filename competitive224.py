@@ -33,6 +33,7 @@ def shard(index):
 
 
 def check_catalog():
+    ranked_ids()
     names = family_names()
     if not isinstance(names, list) or len(set(names)) <= 100:
         raise RuntimeError('Incomplete competitive silhouette list')
@@ -69,18 +70,31 @@ def board(index):
     return puzzle, blockers
 
 
-def draw(room):
+@lru_cache(maxsize=1)
+def ranked_ids():
+    ids = tuple(json.loads(ROOT.with_name('ranked228.json').read_text()))
+    if len(ids) != 5000 or len(set(ids)) != 5000 or any(type(i) is not int or not 0 <= i < SIZE for i in ids):
+        raise RuntimeError('Invalid Ranked Shapes rotation')
+    return ids
+
+
+def draw(room, ranked=False):
     # A full cycle without repeats, using constant memory for each live room.
-    rotation = room.get('competitive224')
-    if rotation is None or rotation['next'] == SIZE:
-        start = RNG.randrange(SIZE)
+    ids = ranked_ids() if ranked else range(SIZE)
+    size = len(ids)
+    key = 'ranked228' if ranked else 'competitive224'
+    rotation = room.get(key)
+    if rotation is None or rotation['next'] == size:
+        start = RNG.randrange(size)
         if rotation is not None and start == rotation['last']:
-            start = (start + 1) % SIZE
-        stride = RNG.randrange(1, SIZE)
+            start = (start + 1) % size
+        stride = RNG.randrange(1, size)
         while stride % 2 == 0 or stride % 5 == 0:
-            stride = stride % (SIZE - 1) + 1
-        rotation = room['competitive224'] = dict(start=start, stride=stride, next=0)
-    index = (rotation['start'] + rotation['next'] * rotation['stride']) % SIZE
-    result = board(index)
+            stride = stride % (size - 1) + 1
+        rotation = room[key] = dict(start=start, stride=stride, next=0)
+    index = (rotation['start'] + rotation['next'] * rotation['stride']) % size
+    result = board(ids[index])
+    if ranked:
+        result[0]['rankedShapes228'] = True
     rotation.update(next=rotation['next'] + 1, last=index)
     return result
