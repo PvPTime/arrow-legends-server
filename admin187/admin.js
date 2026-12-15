@@ -133,10 +133,17 @@ function editor(item = {}) {
     name.maxLength = 100;
     const description = field('Description', 'textarea', '', item.description);
     description.maxLength = 2000;
-    const category = select('Category', context.categories, item.category);
+    const category = select('Category', [...context.categories,'New category'], context.categories.includes(item.category)?item.category:'New category');
+    const customCategory = field('Custom category','input','text',item.category || '');
+    const customSlot = select('Custom category equipment slot',['frame','profile_background','skin','environment','menu','recovery','trail','victory','picture','music','arrow','seasonal'],item.category_slot||'environment');
+    const hero = select('Hero', ['None','Phoenix','Glacius','Volt','Anubis','Sylvara','Nova','Phantom','Chronos','Titan','Seraphina'], ['None','Phoenix','Glacius','Volt','Anubis','Sylvara','Nova','Phantom','Chronos','Titan','Seraphina'][(item.hero??-1)+1]);
+    const animation = field('Animation media ID (optional)','input','text',item.animation||'');
+    const animationUpload=field('Upload animation (GIF, WebP or PNG)','input','file');
+    animationUpload.accept='image/gif,image/webp,image/png';
+    const free = check('Free item',item.free);
     const rarity = select('Rarity', ['Common', 'Rare', 'Epic', 'Legendary'], item.rarity);
     const gold = number('Gold price', item.gold);
-    gold.required = true;
+    gold.required = true; gold.disabled=free.checked; free.onchange=()=>{gold.disabled=free.checked;};
     const gemsAllowed = check('Allow Gem purchases', item.gems);
     const gems = number('Gem price', item.gems);
     gems.disabled = !gemsAllowed.checked;
@@ -155,8 +162,10 @@ function editor(item = {}) {
     remove.disabled = !item.media;
     const preview = node(form, 'section');
     const instant = input => input.value ? new Date(input.value).toISOString() : null;
-    const details = () => ({name: name.value, description: description.value, category: category.value,
-        rarity: rarity.value, media: remove.checked ? null : item.media || null, gold: Number(gold.value),
+    const details = () => ({name: name.value, description: description.value, category: category.value==='New category'?customCategory.value:category.value,
+        category_slot: category.value==='New category'?customSlot.value:null,
+        hero: hero.selectedIndex?hero.selectedIndex-1:null, animation:animation.value.trim()||null, free:free.checked,
+        rarity: rarity.value, media: remove.checked ? null : item.media || null, gold: free.checked?1:Number(gold.value),
         gems: gemsAllowed.checked ? Number(gems.value) : null, published: published.checked, featured: featured.checked,
         release: instant(release), expires: instant(expires), discount: Number(discount.value),
         discount_start: instant(start), discount_end: instant(end)});
@@ -187,6 +196,11 @@ function editor(item = {}) {
             if (file) {
                 if (file.size > 8 * 1024 * 1024) throw Error('Media exceeds 8 MiB.');
                 data.media = (await api('upload', file, file.type || (/\.mp3$/i.test(file.name) ? 'audio/mpeg' : 'application/octet-stream'))).id;
+            }
+            const animatedFile=animationUpload.files[0];
+            if(animatedFile){
+                if(animatedFile.size>8*1024*1024)throw Error('Animation exceeds 8 MiB.');
+                data.animation=(await api('upload',animatedFile,animatedFile.type)).id;
             }
             await api('items', {id: item.id, revision: item.revision || 0, item: data});
             discardPreview();
