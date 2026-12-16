@@ -71,6 +71,9 @@ class MeasuredBoard(RankBoard):
             else:self.hints.update(hints)
             if notice.startswith('Phoenix'):s['healed']+=1
             if self.hero==5 and m.get('value')==2:s['reset']+=1
+        if notice.startswith('Battery refreshed '):
+            s['casts']+=1
+            s['reset']+=1
         if self.lives>hp:s['healed']+=self.lives-hp
         removed=old-self.alive
         unlocked=set(self.safe(now))-before

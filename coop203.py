@@ -139,13 +139,15 @@ class Party:
         self.next[i]=clock()+random.uniform(low,high)*size_factor*dict(normal=1.08,hard=1,expert=1)[self.diff]
         safe=b.safe(clock())
         blocked=list(b.alive.difference(safe,b.red))
-        slots=[j for j in range(4) if not b.used[j] and not ((b.hero==0 and j==3) or (b.hero==7 and j==0))]
+        slots=[j for j in range(4) if not b.used[j] and not ((b.hero==0 and j==3) or (b.hero==7 and j==0) or (b.hero==5 and j==2))]
+        refresh=[j for j in (1,0) if b.hero==5 and b.used[j] and b.nova_charge247>=b.nova_threshold247()]
         action='arrow'
         if b.pending:
             candidates=list(b.alive-b.frozen) if b.pending[0]=="frozen212" else blocked or list(b.alive)
             if not candidates:return
             value=random.choice(candidates)
         elif b.void_charges237 and (not safe or random.random()<.3):action,value='void_drag',random.choice(blocked or list(b.alive))
+        elif refresh and random.random()<.18:action,value='nova_refresh',refresh[0]
         elif slots and random.random()<.18:action,value='skill',random.choice(slots)
         elif blocked and (self.diff=="expert" or b.lives>1) and random.random()<error:value=random.choice(blocked)
         elif safe:

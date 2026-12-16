@@ -19,7 +19,7 @@ SKILLS = (
     (('force', 1), ('hint', 5), ('guard_release', 4), ('release', 5)),
     (('soul', 1), ('judgement', 2), ('shield', 1), ('immune', 5)),
     (('heal', 1), ('force', 1), ('long_hint', 2), ('restore', 1)),
-    (('hint', 8), ('force', 1), ('reset', 1), ('release', 5)),
+    (('hint', 4), ('force', 1), ('nova_battery247', 0), ('release', 5)),
     (('force', 2), ('shadow_hunt', 2), ('guard_force', 2), ('void_portal', 3)),
     (('second_chance', 0), ('heal', 1), ('hint', 3), ('frozen212', 1)),
     (('shield', 2), ('area', 2), ('long_hint', 3), ('area', 3)),
@@ -106,6 +106,7 @@ class RankBoard:
         self.shadow_charge234 = False
         self.void_charges237 = 0
         self.battle_level237 = None
+        self.nova_charge247 = 0
         self.budget = 8.0
         self.last_input = monotonic()
 
@@ -116,7 +117,7 @@ class RankBoard:
     def safe(self, now):
         return [arrow for arrow in sorted(self.alive) if self.blocker(arrow, now) is None]
 
-    def remove(self, arrow, now, escape=True):
+    def remove(self, arrow, now, escape=True, battery=True):
         self.alive.remove(arrow)
         partner = self.frost_links.pop(arrow, None)
         if partner is not None:
@@ -127,6 +128,8 @@ class RankBoard:
             return
         self.combo234.released += 1
         self.escapes += 1
+        if self.hero == 5 and battery:
+            self.nova_charge247 = min(self.nova_threshold247(), self.nova_charge247 + 1)
         if self.soul and self.escapes % 10 == 0:
             self.soul -= 1
             self.shields[0] += 1
@@ -174,7 +177,8 @@ class RankBoard:
                     if other in self.alive:
                         self.remove(other, now)
             else:
-                self.remove(arrow, now, escape=mode not in ('burn', 'judgement'))
+                self.remove(arrow, now, escape=mode not in ('burn', 'judgement'),
+                            battery=not (self.hero == 5 and slot == 1))
             return 'Ability target confirmed', []
 
         blocker = self.blocker(arrow, now)
@@ -211,9 +215,23 @@ class RankBoard:
     def ability_unlocked237(self, slot):
         return self.battle_level237 != 1 or self.hero == 5 or slot == 0
 
+    def nova_threshold247(self):
+        return {0:22, 1:19, 2:16, 4:13}[self.bonus(2)]
+
+    def nova_refresh247(self, slot):
+        if self.hero != 5 or slot not in (0, 1) or self.pending or not self.used[slot]:
+            return 'Choose a spent Radar Pulse or Laser Beam', []
+        if self.nova_charge247 < self.nova_threshold247():
+            return 'Battery is still charging', []
+        self.nova_charge247 = 0
+        self.used[slot] = False
+        return 'Battery refreshed ' + ('Radar Pulse' if slot == 0 else 'Laser Beam'), []
+
     def ability(self, slot, now):
         if not self.ability_unlocked237(slot):
             return 'Ability locked at hero level 1', []
+        if self.hero == 5 and slot == 2:
+            return f'Battery Recharge · {self.nova_charge247}/{self.nova_threshold247()} · select a spent ability when charged', []
         if self.pending and (self.pending[2] == slot or self.pending[0] != 'judgement'):
             self.pending = None
             return 'Targeting cancelled', []
@@ -243,8 +261,8 @@ class RankBoard:
             count = 4  # Initial arrow plus at most three chained arrows.
         if self.hero == 5 and slot == 3 and e >= 3:
             count = 9  # Reduced System Override offensive output.
-        if self.hero == 5 and slot == 2 and e >= 3 and self.escapes < 13:
-            return 'Battery Recharge requires 13 released arrows', []
+        if self.hero == 5 and slot == 0:
+            count = {0:4, 1:6, 2:8, 4:10}[e]
         hints = []
         if mode == 'passive':
             return 'Rebirth activates automatically', []
@@ -279,11 +297,6 @@ class RankBoard:
         elif mode == 'restore':
             self.lives = max(3, self.lives)
             self.shields[slot] += count
-        elif mode == 'reset':
-            spent = next((i for i in range(2) if self.used[i]), None)
-            if spent is None:
-                return 'Use an ability first', []
-            self.used[spent] = False
         else:
             hints = self.safe(now)
             if mode == 'shadow_hunt':
@@ -297,7 +310,7 @@ class RankBoard:
             if mode == 'long_hint':
                 hints.sort(key=lambda i: -len(self.paths[i]['cells']))
             hints = hints[:count]
-            if not hints and mode != 'shadow_hunt':
+            if not hints and mode != 'shadow_hunt' and not (self.hero == 5 and slot == 0 and e > 0):
                 return 'No eligible arrows', []
             if mode == 'shadow_hunt':
                 self.shadow_charge234 = True
@@ -350,6 +363,8 @@ class RankBoard:
             self.pending = None
             return 'Targeting cancelled', []
         if type(value) is int:
+            if action == 'nova_refresh':
+                return self.nova_refresh247(value)
             if action == 'void_drag':
                 if self.hero != 6 or not self.ability_unlocked237(3) or self.pending or value not in self.alive:
                     return 'Void Portal target unavailable', []
@@ -382,7 +397,7 @@ class RankBoard:
     def snapshot(self, now, notice='', hints=()):
         self.red.intersection_update(self.alive)
         red = sorted(self.red)
-        return dict(self.public(now), type='rank_state', shadow_charge234=self.shadow_charge234, void_charges237=self.void_charges237, combo234=self.combo234.summary(), vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
+        return dict(self.public(now), type='rank_state', nova_battery247={'charge': self.nova_charge247, 'required': self.nova_threshold247()} if self.hero == 5 else None, shadow_charge234=self.shadow_charge234, void_charges237=self.void_charges237, combo234=self.combo234.summary(), vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
                     shield_sources=self.shields[:], frost_links=[[a,b] for a,b in self.frost_links.items() if a<b], frozen=sorted(self.frozen & self.alive) if self.hero == 7 or self.ice_until > now else [],
                     permanent_hints=sorted(self.permanent_hints & self.alive), second_chance_remaining=max(0,1+self.bonus(0)-self.second_chance) if self.hero == 7 else 0,
                     ice=max(0, self.ice_until-now), bypass=max(0, self.pass_until-now),
