@@ -315,7 +315,7 @@ class RankBoard:
             if mode == 'shadow_hunt':
                 self.shadow_charge234 = True
         if self.hero==5 and slot==0:self.shields[slot]+=min(2,e)
-        if (self.hero, slot) in ((4,2),(7,2),(6,1),(8,2)):
+        if (self.hero, slot) in ((4,2),(5,0),(7,2),(6,1),(8,2)):
             self.permanent_hints.update(hints)
         self.used[slot] = True
         return ('Choose an arrow' if self.pending else 'Ability activated'), hints
