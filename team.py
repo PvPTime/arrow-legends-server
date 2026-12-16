@@ -15,8 +15,8 @@ DIRECTIONS = {'R': (1, 0), 'L': (-1, 0), 'U': (0, -1), 'D': (0, 1)}
 AI_PROFILES = {
     'easy': (1.6, 2.6, .12),
     'normal': (1.65, 2.45, .07),
-    'hard': (.54, .95, .035),
-    'expert': (.29, .59, .012),
+    'hard': (.89, 1.57, .035),
+    'expert': (.35, .71, .012),
 }
 READY_SECONDS = 30
 ROUND_SECONDS = 180
@@ -244,13 +244,13 @@ class TeamRoom:
         if bot.void_charges237 and bot.alive and (not safe or random.random()<.3):
             target=random.choice(risks or list(bot.alive))
             bot.move(dict(seq=bot.sequence+1,action="void_drag",value=target),now)
-        elif risks and (not safe or random.random()<risk):
+        elif risks and (self.difficulty=='expert' or bot.lives>1) and (not safe or random.random()<risk):
             bot.tap(random.choice(risks),now)
         elif safe:
             hits=Counter(bot.blocker(i,now) for i in bot.alive)
             choice=max(safe,key=lambda i:(bot.paths[i]['ultra'],hits[i])) if self.difficulty in ('hard','expert') else random.choice(safe)
             bot.tap(choice,now)
-        if self.difficulty in ('easy','normal'):bot.lives=max(1,bot.lives)
+        if self.difficulty in ('easy','normal','hard'):bot.lives=max(1,bot.lives)
         seat.lives,seat.shield,seat.immune=bot.lives,sum(bot.shields),now<bot.immune_until
         if not seat.alive:seat.status='cleared'
         elif not seat.lives:seat.status='eliminated'

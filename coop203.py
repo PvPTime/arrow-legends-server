@@ -1,6 +1,6 @@
 import combo234
 """Unrated one- or two-human parties. One process owns the sockets and authoritative boards."""
-import asyncio, json, random, secrets, logging
+import asyncio, json, random, secrets, logging, math
 from time import monotonic as clock
 from fastapi import WebSocket, WebSocketDisconnect
 from team import AI_PROFILES, integer
@@ -102,9 +102,9 @@ class Party:
         if self.phase=='end':await self.send(p,**self.result,combos234=self.combos234)
 
     async def status(self):
-        states=[dict(b.public(clock()),recovery=max(0,b.recover_until-clock()),recoveries=b.recoveries,ai=i>=self.humans,offline=p in self.missing,ready=i>=self.humans or p in self.ready)
+        states=[dict(b.public(clock()),recovery=max(0,b.recover_until-clock()),recoveries=b.recoveries,ai=i>=self.humans,diagnostics238=b.combo234.summary(),offline=p in self.missing,ready=i>=self.humans or p in self.ready)
                 for i,(b,p) in enumerate(zip(self.boards,self.people+list(bots[self.humans-1:])))]
-        await self.broadcast(type='status',states=states,playing=self.phase=='play',remaining=max(0,int(self.deadline-clock())))
+        await self.broadcast(type='status',category238=self.kind,states=states,playing=self.phase=='play',remaining=max(0,int(self.deadline-clock())))
 
     async def end(self,side,message):
         self.phase='end'
@@ -135,7 +135,8 @@ class Party:
         b=self.boards[i]
         if not b.alive or not b.lives:return
         low,high,error=AI_PROFILES[self.diff]
-        self.next[i]=clock()+random.uniform(low,high)
+        size_factor=max(.90,min(1.30,1+math.log2(len(b.paths)/120)*.12))
+        self.next[i]=clock()+random.uniform(low,high)*size_factor*dict(normal=1.08,hard=1,expert=1)[self.diff]
         safe=b.safe(clock())
         blocked=list(b.alive.difference(safe,b.red))
         slots=[j for j in range(4) if not b.used[j] and not ((b.hero==0 and j==3) or (b.hero==7 and j==0))]
@@ -146,8 +147,15 @@ class Party:
             value=random.choice(candidates)
         elif b.void_charges237 and (not safe or random.random()<.3):action,value='void_drag',random.choice(blocked or list(b.alive))
         elif slots and random.random()<.18:action,value='skill',random.choice(slots)
-        elif blocked and random.random()<error:value=random.choice(blocked)
-        else:value=random.choice(safe or list(b.alive))
+        elif blocked and (self.diff=="expert" or b.lives>1) and random.random()<error:value=random.choice(blocked)
+        elif safe:
+            if self.diff in ("hard","expert"):
+                from collections import Counter
+                hits=Counter(b.blocker(j,clock()) for j in b.alive)
+                value=max(safe,key=lambda j:(bool(b.paths[j].get("ultra")),hits[j]+random.random()))
+            else:value=random.choice(safe)
+        elif self.diff=="expert" or b.lives>1:value=random.choice(list(b.alive))
+        else:return
         await self.move(i,dict(seq=b.sequence+1,action=action,value=value))
 
     async def handle(self,p,m):
