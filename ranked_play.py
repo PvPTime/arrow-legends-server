@@ -99,6 +99,7 @@ class RankBoard:
         self.ice_until = self.pass_until = self.immune_until = 0
         self.soul = 0
         self.escapes = 0
+        self.match_started240 = monotonic()
         self.pending = None
         self.sequence = 0
         self.combo234 = Combo()
@@ -231,6 +232,19 @@ class RankBoard:
             mode, count = "frozen212", 2+e
         if self.hero == 4 and slot == 2:
             count = 2+e
+        # V240: Level 30 only; preserve the Level 1 kit.
+        if self.hero == 2 and e >= 3 and slot == 0:
+            count = 3  # Lightning Strike: 5 -> 3 (40% reduction).
+        if self.hero == 2 and e >= 3 and slot == 2:
+            count = 4  # Thunderstorm: 7 -> 4 (approx. 40% reduction).
+        if self.hero == 2 and slot == 3 and e >= 3:
+            if now - self.match_started240 < 12:
+                return 'Chain Lightning recharging · available after 12 seconds', []
+            count = 4  # Initial arrow plus at most three chained arrows.
+        if self.hero == 5 and slot == 3 and e >= 3:
+            count = 9  # Reduced System Override offensive output.
+        if self.hero == 5 and slot == 2 and e >= 3 and self.escapes < 13:
+            return 'Battery Recharge requires 13 released arrows', []
         hints = []
         if mode == 'passive':
             return 'Rebirth activates automatically', []

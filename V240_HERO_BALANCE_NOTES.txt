@@ -1,0 +1,1 @@
+Candidate balance patch: Volt L30 Lightning Strike 5->3, Thunderstorm 7->4, Chain Lightning 4 total releases and 12s opening delay; Nova L30 Battery Recharge requires 13 releases, System Override 9 releases. Level 1 unchanged. Not win-rate validated. Deploy server first, then game.
