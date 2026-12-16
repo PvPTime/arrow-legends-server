@@ -209,7 +209,7 @@ class RankBoard:
         return power_bonus216(self.xp, slot, getattr(self,"choices217",None))
 
     def ability_unlocked237(self, slot):
-        return self.battle_level237 != 1 or slot == 0
+        return self.battle_level237 != 1 or self.hero == 5 or slot == 0
 
     def ability(self, slot, now):
         if not self.ability_unlocked237(slot):
@@ -405,5 +405,7 @@ def legends_board(index):
 
 
 def ranked_board(room):
-    from competitive224 import draw
-    return draw(room, ranked=True)
+    from battle235 import draw
+    puzzle, blockers = draw(room)
+    puzzle['rankedShapes228'] = True
+    return puzzle, blockers
