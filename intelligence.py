@@ -56,6 +56,10 @@ class MeasuredBoard(RankBoard):
                 s['lost']+=1
                 self.recovering=True
                 if notice.startswith('Phoenix'):s['recoveries']+=1;self.recovering=False
+        if notice=='Void Portal destroyed an arrow':
+            s['destroyed']+=1
+            s['routes']+=len(set(self.safe(now))-before)
+            s['assisted']+=len(old-self.alive)
         if notice=='Shadow Hunt destroyed an arrow':
             s['destroyed']+=1
             if not used[1]:
@@ -85,7 +89,7 @@ class MeasuredBoard(RankBoard):
             s['routes']+=len(unlocked)
             s['assisted']+=len(removed)
             if active and active[0] in ('burn','judgement'):s['destroyed']+=len(removed)
-        s['released']+=len(removed)-(len(removed) if active and active[0] in ('burn','judgement') else int(notice=='Shadow Hunt destroyed an arrow'))
+        s['released']+=len(removed)-(len(removed) if active and active[0] in ('burn','judgement') else int(notice in ('Shadow Hunt destroyed an arrow','Void Portal destroyed an arrow')))
         s['opened']+=len(unlocked)
         s['blockers']+=sum(any(i in self.blockers[j] for j in self.alive) for i in removed)
         if removed and self.recovering:

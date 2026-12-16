@@ -20,7 +20,7 @@ SKILLS = (
     (('soul', 1), ('judgement', 2), ('shield', 1), ('immune', 5)),
     (('heal', 1), ('force', 1), ('long_hint', 2), ('restore', 1)),
     (('hint', 8), ('force', 1), ('reset', 1), ('release', 5)),
-    (('force', 2), ('shadow_hunt', 2), ('guard_force', 2), ('force', 3)),
+    (('force', 2), ('shadow_hunt', 2), ('guard_force', 2), ('void_portal', 3)),
     (('second_chance', 0), ('heal', 1), ('hint', 3), ('frozen212', 1)),
     (('shield', 2), ('area', 2), ('long_hint', 3), ('area', 3)),
     (('hint', 5), ('shield', 2), ('force', 1), ('life_release', 1)),
@@ -103,6 +103,8 @@ class RankBoard:
         self.sequence = 0
         self.combo234 = Combo()
         self.shadow_charge234 = False
+        self.void_charges237 = 0
+        self.battle_level237 = None
         self.budget = 8.0
         self.last_input = monotonic()
 
@@ -196,7 +198,7 @@ class RankBoard:
             self.second_chance += 1
             return "Second Chance restored one life", []
         self.lives -= 1
-        if not self.lives and self.hero == 0 and not self.used[3]:
+        if not self.lives and self.hero == 0 and not self.used[3] and self.ability_unlocked237(3):
             self.lives = 1+self.bonus(3)
             self.used[3] = True
             return 'Phoenix reborn', []
@@ -205,7 +207,12 @@ class RankBoard:
     def bonus(self,slot):
         return power_bonus216(self.xp, slot, getattr(self,"choices217",None))
 
+    def ability_unlocked237(self, slot):
+        return self.battle_level237 != 1 or slot == 0
+
     def ability(self, slot, now):
+        if not self.ability_unlocked237(slot):
+            return 'Ability locked at hero level 1', []
         if self.pending and (self.pending[2] == slot or self.pending[0] != 'judgement'):
             self.pending = None
             return 'Targeting cancelled', []
@@ -227,7 +234,9 @@ class RankBoard:
         hints = []
         if mode == 'passive':
             return 'Rebirth activates automatically', []
-        if mode in ('burn', 'force', 'ice', 'judgement', 'area', 'guard_force', 'frozen212', 'frostlink215'):
+        if mode == 'void_portal':
+            self.void_charges237 = 3 + {0: 0, 1: 1, 3: 2}[e]
+        elif mode in ('burn', 'force', 'ice', 'judgement', 'area', 'guard_force', 'frozen212', 'frostlink215'):
             if mode == 'guard_force':
                 self.shields[slot] += 2
                 mode = 'force'
@@ -328,8 +337,16 @@ class RankBoard:
             self.pending = None
             return 'Targeting cancelled', []
         if type(value) is int:
+            if action == 'void_drag':
+                if self.hero != 6 or not self.ability_unlocked237(3) or self.pending or value not in self.alive:
+                    return 'Void Portal target unavailable', []
+                if not self.void_charges237 or not self.used[3]:
+                    return 'No Void Portal charges available', []
+                self.void_charges237 -= 1
+                self.remove(value, now, escape=False)
+                return 'Void Portal destroyed an arrow', []
             if action == 'shadow_drag':
-                if self.hero != 6 or self.pending or value not in self.alive:
+                if not self.ability_unlocked237(1) or self.hero != 6 or self.pending or value not in self.alive:
                     return 'Shadow Hunt target unavailable', []
                 hints = []
                 if not self.used[1]:
@@ -352,7 +369,7 @@ class RankBoard:
     def snapshot(self, now, notice='', hints=()):
         self.red.intersection_update(self.alive)
         red = sorted(self.red)
-        return dict(self.public(now), type='rank_state', shadow_charge234=self.shadow_charge234, combo234=self.combo234.summary(), vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
+        return dict(self.public(now), type='rank_state', shadow_charge234=self.shadow_charge234, void_charges237=self.void_charges237, combo234=self.combo234.summary(), vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
                     shield_sources=self.shields[:], frost_links=[[a,b] for a,b in self.frost_links.items() if a<b], frozen=sorted(self.frozen & self.alive) if self.hero == 7 or self.ice_until > now else [],
                     permanent_hints=sorted(self.permanent_hints & self.alive), second_chance_remaining=max(0,1+self.bonus(0)-self.second_chance) if self.hero == 7 else 0,
                     ice=max(0, self.ice_until-now), bypass=max(0, self.pass_until-now),

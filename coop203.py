@@ -46,6 +46,7 @@ class Party:
         self.sockets={}
         self.missing={}
         self.heroes={}
+        self.hero_levels237={}
         self.pool={}
         self.lock=asyncio.Lock()
         self.phase='lobby'
@@ -71,7 +72,13 @@ class Party:
         self.puzzle,blocks=board(self.kind,self.pool)
         self.rid=secrets.token_hex(12)
         self.boards=[RankBoard(self.puzzle,blocks,h) for h in [self.heroes[p] for p in self.people]+self.ai]
-        for b,a in zip(self.boards,profiles):mastery202.equip(b,a)
+        for b,a,p in zip(self.boards,profiles,self.people):
+            mastery202.equip(b,a)
+            level=self.hero_levels237.get(p)
+            if level in (1,30):
+                b.battle_level237=level
+                b.xp=0 if level==1 else 63000
+                b.choices217=None
         for i,b in enumerate(self.boards[self.humans:],self.humans):
             b.xp=dict(normal=6500,hard=27500,expert=63000)[self.diff]
             b.name='AI teammate' if i==1 else self.diff.title()+' AI '+str(i-1)
@@ -90,7 +97,7 @@ class Party:
         i=self.people.index(p)
         b=self.boards[i]
         await self.send(p,type='board',seat=i,puzzle=self.puzzle,hero=b.hero,xp=b.xp,round=1,score=[0,0],
-                        difficulty=self.diff,code=self.code)
+                        difficulty=self.diff,code=self.code,battle_level237=b.battle_level237)
         if b.sequence:await self.send(p,**b.snapshot(clock()),seq=b.sequence)
         if self.phase=='end':await self.send(p,**self.result,combos234=self.combos234)
 
@@ -137,6 +144,7 @@ class Party:
             candidates=list(b.alive-b.frozen) if b.pending[0]=="frozen212" else blocked or list(b.alive)
             if not candidates:return
             value=random.choice(candidates)
+        elif b.void_charges237 and (not safe or random.random()<.3):action,value='void_drag',random.choice(blocked or list(b.alive))
         elif slots and random.random()<.18:action,value='skill',random.choice(slots)
         elif blocked and random.random()<error:value=random.choice(blocked)
         else:value=random.choice(safe or list(b.alive))
@@ -210,6 +218,8 @@ def install(app,lookup,compatible):
             if not isinstance(m,dict):raise ValueError
             p=await asyncio.to_thread(lookup,m.get('token'))
             if not p or not integer(m.get('hero'),0,9):raise ValueError
+            level=m.get('battle_level237')
+            if level is not None and (type(level) is not int or level not in (1,30)):raise ValueError
             async with gate:
                 code=str(m.get('code','')).upper()
                 if m.get('resume'):
@@ -234,6 +244,7 @@ def install(app,lookup,compatible):
                     else:
                         room.people.append(p)
                         room.heroes[p]=m['hero']
+                        room.hero_levels237[p]=level
                     active[p]=room
                     room.sockets[p]=ws
                     room.missing.pop(p,None)

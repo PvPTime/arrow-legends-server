@@ -241,7 +241,10 @@ class TeamRoom:
                 bot.tap(max(bot.alive,key=lambda i:hits[i]),now)
         safe=bot.safe(now)
         risks=[i for i in bot.alive if bot.blocker(i,now)!=None and (i,bot.blocker(i,now)) not in bot.collisions]
-        if risks and (not safe or random.random()<risk):
+        if bot.void_charges237 and bot.alive and (not safe or random.random()<.3):
+            target=random.choice(risks or list(bot.alive))
+            bot.move(dict(seq=bot.sequence+1,action="void_drag",value=target),now)
+        elif risks and (not safe or random.random()<risk):
             bot.tap(random.choice(risks),now)
         elif safe:
             hits=Counter(bot.blocker(i,now) for i in bot.alive)
