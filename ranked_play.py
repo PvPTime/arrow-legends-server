@@ -220,17 +220,17 @@ class RankBoard:
             return 'Ability unavailable', []
         mode, count = SKILLS[self.hero][slot]
         e=self.bonus(slot)
-        count+=e*((1,2,1,1),(1,1,2,2),(1,5,2,5),(1,1,1,3),(1,1,2,1),
-                  (4,1,1,3),(1,3,1,3),(1,1,3,5),(1,2,2,2),(5,1,1,1))[self.hero][slot]
+        count+=e*((1,2,1,1),(1,1,2,2),(1,5,2,5),(1,1,1,3),(1,1,1,1),
+                  (4,1,1,3),(1,3,1,3),(1,1,3,5),(1,1,1,1),(5,1,1,1))[self.hero][slot]
         if self.hero == 1 and slot == 0:
             count = 2*(1+e)
             self.frost_first = None
         if self.hero == 7 and slot == 0:
             return "Second Chance activates automatically", []
         if self.hero == 7 and slot == 3:
-            mode, count = "frozen212", 1+e
+            mode, count = "frozen212", 2+e
         if self.hero == 4 and slot == 2:
-            count = 2+e//2
+            count = 2+e
         hints = []
         if mode == 'passive':
             return 'Rebirth activates automatically', []
@@ -270,7 +270,6 @@ class RankBoard:
             if spent is None:
                 return 'Use an ability first', []
             self.used[spent] = False
-            if e:self.used[0]=self.used[1]=False
         else:
             hints = self.safe(now)
             if mode == 'shadow_hunt':
