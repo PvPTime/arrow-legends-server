@@ -420,7 +420,7 @@ def legends_board(index):
 
 
 def ranked_board(room):
-    from battle235 import draw
+    from battle256 import draw
     puzzle, blockers = draw(room)
     puzzle['rankedShapes228'] = True
     return puzzle, blockers
