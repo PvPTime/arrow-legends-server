@@ -203,7 +203,7 @@ class RankBoard:
             self.second_chance += 1
             return "Second Chance restored one life", []
         self.lives -= 1
-        if not self.lives and self.hero == 0 and not self.used[3] and self.ability_unlocked237(3):
+        if not self.lives and self.hero == 0 and not self.used[3]:
             self.lives = 1+self.bonus(3)
             self.used[3] = True
             return 'Phoenix reborn', []
@@ -211,9 +211,6 @@ class RankBoard:
 
     def bonus(self,slot):
         return power_bonus216(self.xp, slot, getattr(self,"choices217",None))
-
-    def ability_unlocked237(self, slot):
-        return self.battle_level237 != 1 or self.hero == 5 or slot == 0
 
     def nova_threshold247(self):
         return {0:22, 1:19, 2:16, 4:13}[self.bonus(2)]
@@ -228,8 +225,9 @@ class RankBoard:
         return 'Battery refreshed ' + ('Radar Pulse' if slot == 0 else 'Laser Beam'), []
 
     def ability(self, slot, now):
-        if not self.ability_unlocked237(slot):
-            return 'Ability locked at hero level 1', []
+        # All four slots are available at base rank; XP only upgrades their effects.
+        if type(slot) is not int or not 0 <= slot <= 3:
+            return 'Move unavailable', []
         if self.hero == 5 and slot == 2:
             return f'Battery Recharge · {self.nova_charge247}/{self.nova_threshold247()} · select a spent ability when charged', []
         if self.pending and (self.pending[2] == slot or self.pending[0] != 'judgement'):
@@ -366,7 +364,7 @@ class RankBoard:
             if action == 'nova_refresh':
                 return self.nova_refresh247(value)
             if action == 'void_drag':
-                if self.hero != 6 or not self.ability_unlocked237(3) or self.pending or value not in self.alive:
+                if self.hero != 6 or self.pending or value not in self.alive:
                     return 'Void Portal target unavailable', []
                 if not self.void_charges237 or not self.used[3]:
                     return 'No Void Portal charges available', []
@@ -374,7 +372,7 @@ class RankBoard:
                 self.remove(value, now, escape=False)
                 return 'Void Portal destroyed an arrow', []
             if action == 'shadow_drag':
-                if not self.ability_unlocked237(1) or self.hero != 6 or self.pending or value not in self.alive:
+                if self.hero != 6 or self.pending or value not in self.alive:
                     return 'Shadow Hunt target unavailable', []
                 hints = []
                 if not self.used[1]:
