@@ -14,5 +14,5 @@ class Ability212(unittest.TestCase):
     def test_passive_upgrade(self):
         b=self.board(7); b.xp=1450; b.tap(0,1); b.tap(2,2); self.assertEqual(b.lives,3); self.assertEqual(b.snapshot(2)["second_chance_remaining"],0)
     def test_frozen(self):
-        b=self.board(7); b.ability(3,1); b.tap(1,2); self.assertIsNone(b.blocker(0,999)); self.assertIn(1,b.alive); self.assertEqual(b.snapshot(999)['frozen'],[1]); b.tap(0,999); self.assertNotIn(0,b.alive)
+        b=self.board(7); b.ability(3,1); b.tap(1,2); self.assertIsNone(b.blocker(0,999)); self.assertIn(1,b.alive); self.assertEqual(b.snapshot(999)['frozen'],[1]); b.tap(3,999); self.assertEqual(b.snapshot(999)['frozen'],[1,3]); b.tap(0,1000); self.assertNotIn(0,b.alive)
 if __name__=='__main__':unittest.main()
