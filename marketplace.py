@@ -66,6 +66,8 @@ class Item(BaseModel):
 MIGRATION = Path(__file__).with_name('migrations') / '187_marketplace.sql'
 
 
+SKINS262 = {'glacius262': (1, 'Glacius', 'Aurora Sovereign', 'Pearl armour and gilded horns catch the northern lights.'), 'volt262': (2, 'Volt', 'Solar Tempest', 'Golden lightning arcs across a crown of storm-forged metal.'), 'anubis262': (3, 'Anubis', 'Emerald Pharaoh', 'Malachite and gold guard the passage to the underworld.'), 'sylvara262': (4, 'Sylvara', 'Queen of Thorns', 'A living crown of crimson blooms and golden briars.'), 'nova262': (5, 'Nova', 'Prism Protocol', 'Holographic pink wings illuminate a black chrome headset.'), 'phantom262': (6, 'Phantom', 'Moonveil', 'A silver crescent mask beneath a moonlit hood.'), 'chronos262': (7, 'Chronos', 'Sapphire Meridian', 'A sapphire astrolabe marks the turning of the ages.'), 'titan262': (8, 'Titan', 'Amethyst Colossus', 'Violet crystal veins split a mountain of stone and gold.'), 'seraphina262': (9, 'Seraphina', 'Eclipse Ascendant', 'Dark wings and a ruby diadem beneath a burning eclipse.')}
+
 def migrate(c):
     c.execute('SELECT pg_advisory_xact_lock(187001)')
     c.execute(MIGRATION.read_text())
@@ -74,6 +76,11 @@ def migrate(c):
                    category='Hero skins', hero=0, free=True, rarity='Legendary', gold=1, published=True, featured=True)
     c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s) ON CONFLICT DO NOTHING',
               ('crimson_inferno232', Jsonb(phoenix.model_dump(mode='json'))))
+    for key, (hero, character, name, description) in SKINS262.items():
+        skin = Item(name=name, description=character+' · '+description, category='Hero skins',
+                    hero=hero, free=True, rarity='Legendary', gold=1, published=True, featured=True)
+        c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s) ON CONFLICT DO NOTHING',
+                  (key, Jsonb(skin.model_dump(mode='json'))))
     for id, name, category, gold, _ in LEGACY:
         details = Item(name=name, category=category, gold=gold, gems=gold * 5, published=True, featured=True)
         c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s) ON CONFLICT DO NOTHING',
@@ -113,6 +120,8 @@ def card(id, details, now):
                   asset=next((row[4] for row in LEGACY if row[0] == id), None),
                   gold_now=None if item.free else max(1, (item.gold * (100 - discount) + 99) // 100),
                   gems_now=max(1, (item.gems * (100 - discount) + 99) // 100) if item.gems and not item.free else None)
+    if id in SKINS262 and item.hero == SKINS262[id][0]:
+        result['asset'] = 'skins/'+id+'.webp'
     if result['hero'] is None:
         result['hero'] = {'inferno_phoenix':0,'dark_anubis':3,'eternal_skin':9}.get(id)
     return result
