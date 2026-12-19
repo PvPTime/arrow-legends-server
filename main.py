@@ -355,10 +355,10 @@ def save_match(room,winner):
     try:
         with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as c:
             social_schema(c);c.execute('INSERT INTO arrow_matches(id,host,guest,winner,level,duration,details) VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb) ON CONFLICT DO NOTHING',(room['match_id'],a,b,winner,room.get('level'),max(0,int(time.time()-room['started'])),json.dumps(room.get('progress',{}))))
-            award(c,room,winner)
+            changes=award(c,room,winner) or {}
             if room.get('analytics') and not room.get('abandoned') and c.execute('SELECT 1 FROM arrow_rank_events157 WHERE id=%s',(room['match_id'],)).fetchone():
                 for role,p in zip(('host','guest'),(a,b)):
-                    intelligence.record(c,p,'Solo',room['match_id'],room['heroes'][role],role==winner,room['analytics'][role])
+                    intelligence.record(c,p,'Solo',room['match_id'],room['heroes'][role],role==winner,room['analytics'][role],changes.get(role))
     except Exception:
         import logging;logging.exception('Match history write failed')
 class SocialRequest(BaseModel):

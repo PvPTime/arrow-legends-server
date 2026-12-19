@@ -49,15 +49,18 @@ def award(c,room,winner):
  s=season()
  for p in sorted([a,b]):ensure(c,p)
  rows={p:c.execute('SELECT rating,wins,losses,streak FROM arrow_rank157 WHERE player=%s AND season=%s FOR UPDATE',(p,s)).fetchone() for p in sorted([a,b])}
+ changes={}
  for p,q,role in [(a,b,'host'),(b,a,'guest')]:
   r,w,l,st=rows[p]; won=winner==role; st=st+1 if won else 0
   gems=25 if won else 2
   gems+={3:10,5:25,10:75}.get(st,0)
   expected=1/(1+10**(max(-4000,min(4000,rows[q][0]-r))/400)); delta=round((48 if w+l<10 else 32)*(int(won)-expected))
   c.execute('UPDATE arrow_rank157 SET rating=%s,wins=wins+%s,losses=losses+%s,streak=%s WHERE player=%s AND season=%s',(max(0,r+delta),int(won),int(not won),st,p,s))
+  changes[role]=max(0,r+delta)-r
   eternal259.completed(c,p,'Solo',room['heroes'][role],won)
   if eligible and gems:
    c.execute('UPDATE arrow_wallet157 SET gems=gems+%s WHERE player=%s',(gems,p))
+ return changes
 class Request(BaseModel):
  token:str=Field(max_length=64)
  action:str=Field(default='status',pattern='^(status|buy|catalogue)$')

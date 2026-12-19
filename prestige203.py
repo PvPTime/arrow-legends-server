@@ -5,7 +5,7 @@ ANCHORS = [(1,0),(5,1450),(10,6500),(20,27500),(30,63000),(40,112950),
 def tri(n):
     return n*(n-1)//2
 
-def threshold(n):
+def hero_threshold(n):
     hero=2882050+145*(tri(n)-tri(200))
     for (a,x),(b,y) in zip(ANCHORS,ANCHORS[1:]):
         if n>b: continue
@@ -19,7 +19,10 @@ def threshold(n):
             den=tri(b)-tri(a)
         hero=x+(2*num+den)//(2*den)
         break
-    return 750*((hero+74)//75)
+    return hero
+
+def threshold(n):
+    return 750*((hero_threshold(n)+74)//75)
 
 def level(x):
     lo,hi=1,2
