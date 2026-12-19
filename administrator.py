@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from marketplace import slot_of, Item, SLOTS, card
+from marketplace import slot_of, Item, SLOTS, card, categories259
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).with_name('admin187')
@@ -97,6 +97,16 @@ class Edit(BaseModel):
     id: str | None = Field(default=None, pattern=r'^[a-z0-9_]{1,64}$')
     revision: int = Field(default=0, ge=0)
     item: Item
+
+
+class Category259(BaseModel):
+    previous: str | None = Field(default=None,max_length=64)
+    name: str = Field(min_length=1,max_length=64)
+    slot: str
+    enabled: bool = True
+    order: int = Field(default=100,ge=0,le=10000)
+    icon: str = Field(default='◆',max_length=12)
+    description: str = Field(default='',max_length=300)
 
 
 class Lifecycle(BaseModel):
@@ -252,10 +262,34 @@ def install(app):
         with connection() as c:
             actor = require_admin(c, arrow_admin187)
             now = datetime.now(timezone.utc)
-            return {'player': str(actor), 'categories': [k for k in SLOTS if SLOTS[k]!='title'], 'items': [
+            return {'player': str(actor), 'categories': [x['name'] for x in categories259(c)], 'category_details':categories259(c), 'items': [
                 dict(card(id, details, now), revision=revision)
                 for id, details, revision in c.execute('SELECT id,details,revision FROM arrow_market_items187 ORDER BY id') if details.get('category')!='Titles'
             ]}
+
+    @app.post('/admin/api/categories259')
+    def category_edit(body: Category259, arrow_admin187: str = Cookie(default='')):
+        with connection() as c:
+            actor=require_admin(c,arrow_admin187)
+            c.execute('SELECT pg_advisory_xact_lock(259002)')
+            name=body.name.strip()
+            if not name or name in ('Titles','Featured','All items','My Collection','Gold','New category') or body.slot not in set(SLOTS.values())-{'title'} or (name in SLOTS and SLOTS[name]!=body.slot):
+                raise HTTPException(400,'Invalid category name or slot')
+            if body.previous:
+                row=c.execute('SELECT slot FROM arrow_market_categories259 WHERE name=%s FOR UPDATE',(body.previous,)).fetchone()
+                if not row or row[0]!=body.slot:
+                    raise HTTPException(409,'Existing categories must retain their equipment slot')
+            if name!=body.previous and c.execute('SELECT 1 FROM arrow_market_categories259 WHERE name=%s',(name,)).fetchone():
+                raise HTTPException(409,'Category already exists')
+            vals=(name,body.slot,body.enabled,body.order,body.icon,body.description)
+            if body.previous:
+                c.execute('UPDATE arrow_market_categories259 SET name=%s,slot=%s,enabled=%s,sort_order=%s,icon=%s,description=%s WHERE name=%s',(*vals,body.previous))
+                if name!=body.previous:
+                    c.execute("""UPDATE arrow_market_items187 SET details=details||jsonb_build_object('category',%s::text,'category_slot',%s::text),revision=revision+1 WHERE details->>'category'=%s""",(name,body.slot,body.previous))
+            else:
+                c.execute('INSERT INTO arrow_market_categories259(name,slot,enabled,sort_order,icon,description) VALUES(%s,%s,%s,%s,%s,%s)',vals)
+            audit(c,actor,'edit category' if body.previous else 'add category',None,None,body.model_dump())
+            return {'ok':True}
 
     @app.post('/admin/api/items')
     def edit(body: Edit, arrow_admin187: str = Cookie(default='')):
@@ -264,7 +298,15 @@ def install(app):
             id = body.id or secrets.token_hex(16)
             if body.item.category == "Titles":
                 raise HTTPException(400, "Titles are retired")
+            c.execute('SELECT pg_advisory_xact_lock(259002)')
+            category=c.execute('SELECT slot FROM arrow_market_categories259 WHERE name=%s',(body.item.category,)).fetchone()
+            if not category or category[0]!=slot_of(body.item):
+                raise HTTPException(400,'Select a registered category and matching equipment slot')
             item = body.item.model_dump(mode='json')
+            if body.item.artwork:
+                art=c.execute('SELECT mime FROM arrow_market_media187 WHERE id=%s',(body.item.artwork,)).fetchone()
+                if not art or art[0] not in ('image/png','image/jpeg','image/webp'):
+                    raise HTTPException(400,'Artwork must be an uploaded image')
             if body.item.media:
                 media = c.execute('SELECT mime FROM arrow_market_media187 WHERE id=%s', (body.item.media,)).fetchone()
                 if not media or (media[0] == 'audio/mpeg') != (slot_of(body.item) == 'music'):
@@ -316,7 +358,7 @@ def install(app):
             return {'ok': True}
 
     @app.post('/admin/api/upload')
-    async def upload(request: Request, arrow_admin187: str = Cookie(default='')):
+    async def upload(request: Request, purpose: str = '', arrow_admin187: str = Cookie(default='')):
         def authorize():
             with connection() as c:
                 require_admin(c, arrow_admin187)
@@ -325,13 +367,17 @@ def install(app):
         raw = bytearray()
         async for chunk in request.stream():
             raw.extend(chunk)
-            if len(raw) > MAX_MEDIA:
-                raise HTTPException(413, 'Media exceeds 8 MiB')
+            if len(raw) > (5*1024*1024 if purpose=='artwork' else MAX_MEDIA):
+                raise HTTPException(413, 'Artwork exceeds 5 MiB' if purpose=='artwork' else 'Media exceeds 8 MiB')
 
         def store():
             with connection() as c:
                 actor = require_admin(c, arrow_admin187)
+                if purpose=='artwork' and request.headers.get('content-type') not in ('image/png','image/jpeg','image/webp'):
+                    raise HTTPException(415,'Artwork must be PNG, JPEG or WebP')
                 mime, content = clean_media(bytes(raw), request.headers.get('content-type'))
+                if purpose=='artwork' and len(content)>5*1024*1024:
+                    raise HTTPException(413,'Optimized artwork exceeds 5 MiB')
                 id = hashlib.sha256(content).hexdigest()
                 c.execute('INSERT INTO arrow_market_media187 VALUES (%s,%s,%s) ON CONFLICT DO NOTHING', (id, mime, content))
                 audit(c, actor, 'upload media', id)

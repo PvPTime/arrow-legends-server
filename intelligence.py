@@ -1,4 +1,5 @@
 import combo234
+import eternal259
 import os
 import mastery202
 from collections import Counter
@@ -14,6 +15,7 @@ def migrate(c):
     mastery202.migrate(c)
     combo234.migrate(c)
     c.execute(Path(__file__).with_name('migrations').joinpath('189.sql').read_text())
+    eternal259.migrate(c)
 
 def connect():
     return psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=6)
@@ -148,13 +150,15 @@ def settle(key,players,heroes,history,winner,quitters=()):
             ratings.append(c.execute('SELECT rating,wins+losses FROM arrow_team189 WHERE player=%s AND season=%s FOR UPDATE',(p,period)).fetchone())
         for i,p in enumerate(players):
             if quitters and p not in quitters:continue
-            win=i//2==winner
+            win=not quitters and i//2==winner
             r,n=ratings[i]
             rival=sum(v[0] for j,v in enumerate(ratings) if i//2!=j//2)/2
             delta=-16 if quitters else round((48 if n<10 else 32)*(win-1/(1+10**(max(-4000,min(4000,rival-r))/400))))
             c.execute('UPDATE arrow_team189 SET rating=greatest(0,rating+%s),wins=wins+%s,losses=losses+%s WHERE player=%s AND season=%s',(delta,int(win),int(not win),p,period))
             if not quitters:mastery202.award(c,'Team',key,p,heroes[p],win)
-            if not quitters:record(c,p,'Team',key,heroes[p],win,history[p])
+            if not quitters:
+                record(c,p,'Team',key,heroes[p],win,history[p])
+                eternal259.completed(c,p,'Team',heroes[p],win)
         return True
 
 class Query(BaseModel):
@@ -167,6 +171,17 @@ def install(app,lookup):
         if not p:raise HTTPException(401,'Sign in first')
         return mastery202.read([p])[0]
 
+    class HeroQuery(Query):
+        mode: str=Field(pattern='^(Solo|Team)$')
+        hero: int=Field(strict=True,ge=0,le=9)
+
+    @app.post('/hero-rank259')
+    def hero_rank(q:HeroQuery):
+        p=lookup(q.token)
+        if not p:raise HTTPException(401,'Sign in first')
+        with connect() as c:
+            return eternal259.standings(c,p,q.mode,q.hero)
+
     @app.post('/profile189')
     def profile(q:Query):
         p=lookup(q.token)
@@ -176,16 +191,9 @@ def install(app,lookup):
                 LEFT JOIN arrow_avatars ON player_id=arrow_avatars.player
                 LEFT JOIN arrow_nicknames ON player_id=arrow_nicknames.player WHERE player_id=%s''',(p,)).fetchone()
             data=dict(linked=linked,season=season(),photo=photo,name=name)
-            for mode,table in [('Solo','arrow_rank157'),('Team','arrow_team189')]:
-                rows=c.execute(f"""WITH standing AS (
-                SELECT player,rating,wins,losses,case when wins+losses>=10 then
-                row_number() over(order by (wins+losses>=10) desc,rating desc,player) end pos
-                FROM {table} WHERE season=%s)
-                SELECT player,rating,wins,losses,pos,nickname FROM standing LEFT JOIN arrow_nicknames USING(player)
-                WHERE pos<=100 OR player=%s ORDER BY pos""",(data['season'],p)).fetchall()
-                data[mode]=dict(rows=[list(r) for r in rows if r[4] and r[4]<=100],
-                                me=next((list(r) for r in rows if str(r[0])==p),[p,1000,0,0,None,None]),
-                                lifetime=c.execute(f'SELECT coalesce(sum(wins),0),coalesce(sum(losses),0) FROM {table} WHERE player=%s',(p,)).fetchone())
+            for mode in ('Solo','Team'):
+                data[mode]=eternal259.standings(c,p,mode)
+            data['eternal']=True
             data['records']=c.execute("""
             WITH series AS (
                 SELECT mode,hero,won,stats,count(*) filter(where not won) over(

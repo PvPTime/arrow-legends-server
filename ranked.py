@@ -1,9 +1,10 @@
 import time,os
-from marketplace import buy, catalogue
+import eternal259
+from marketplace import buy, catalogue, categories259
 import psycopg
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
-def season(): return int(time.time()//(60*86400))
+def season(): return eternal259.PERIOD
 def schema(c):
  c.execute('CREATE TABLE IF NOT EXISTS arrow_wallet157 (player BIGINT PRIMARY KEY, gold BIGINT NOT NULL DEFAULT 0, gems BIGINT NOT NULL DEFAULT 0)')
  c.execute('CREATE TABLE IF NOT EXISTS arrow_rank157 (player BIGINT, season INT, rating INT NOT NULL DEFAULT 1000, wins INT NOT NULL DEFAULT 0, losses INT NOT NULL DEFAULT 0, streak INT NOT NULL DEFAULT 0, PRIMARY KEY(player,season))')
@@ -11,7 +12,7 @@ def schema(c):
  c.execute('CREATE TABLE IF NOT EXISTS arrow_rank_events157 (id TEXT PRIMARY KEY)')
 def ensure(c,p):
  c.execute('INSERT INTO arrow_wallet157(player) VALUES (%s) ON CONFLICT DO NOTHING',(p,))
- c.execute('INSERT INTO arrow_rank157(player,season,rating) VALUES (%s,%s,COALESCE((SELECT (rating+1000)/2 FROM arrow_rank157 WHERE player=%s AND season<%s ORDER BY season DESC LIMIT 1),1000)) ON CONFLICT DO NOTHING',(p,season(),p,season()))
+ c.execute('INSERT INTO arrow_rank157(player,season) VALUES (%s,%s) ON CONFLICT DO NOTHING',(p,season()))
 def award(c,room,winner):
  if not room.get('auto') or room.get('unranked_replay') or not room.get('rank_verified'):return
  a,b=map(int,room['players'])
@@ -54,6 +55,7 @@ def award(c,room,winner):
   gems+={3:10,5:25,10:75}.get(st,0)
   expected=1/(1+10**(max(-4000,min(4000,rows[q][0]-r))/400)); delta=round((48 if w+l<10 else 32)*(int(won)-expected))
   c.execute('UPDATE arrow_rank157 SET rating=%s,wins=wins+%s,losses=losses+%s,streak=%s WHERE player=%s AND season=%s',(max(0,r+delta),int(won),int(not won),st,p,s))
+  eternal259.completed(c,p,'Solo',room['heroes'][role],won)
   if eligible and gems:
    c.execute('UPDATE arrow_wallet157 SET gems=gems+%s WHERE player=%s',(gems,p))
 class Request(BaseModel):
@@ -74,6 +76,6 @@ def install(app,lookup):
     buy(c,p,body.item,body.currency,body.expected_price)
    if body.action!='status':
     gold,gems=c.execute('SELECT gold,gems FROM arrow_wallet157 WHERE player=%s',(p,)).fetchone()
-    return dict(gold=gold,gems=gems,items=catalogue(c,p))
+    return dict(gold=gold,gems=gems,items=catalogue(c,p),categories=categories259(c))
    gold,gems=c.execute('SELECT gold,gems FROM arrow_wallet157 WHERE player=%s',(p,)).fetchone(); r,w,l,st=c.execute('SELECT rating,wins,losses,streak FROM arrow_rank157 WHERE player=%s AND season=%s',(p,season())).fetchone()
-   return dict(gold=gold,gems=gems,rating=r,wins=w,losses=l,streak=st,season=season(),owned=[x[0] for x in c.execute('SELECT item FROM arrow_owned157 WHERE player=%s',(p,))],leaderboard=[dict(player=str(x[0]),rating=x[1]) for x in c.execute('SELECT player,rating FROM arrow_rank157 WHERE season=%s AND wins+losses>=10 ORDER BY rating DESC,player LIMIT 100',(season(),))])
+   return dict(gold=gold,gems=gems,rating=r,wins=w,losses=l,streak=st,season=season(),owned=[x[0] for x in c.execute('SELECT item FROM arrow_owned157 WHERE player=%s',(p,))],leaderboard=[dict(player=str(x[0]),rating=x[1]) for x in eternal259.standings(c,p,'Solo')['rows']])

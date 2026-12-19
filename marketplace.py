@@ -39,6 +39,7 @@ class Item(BaseModel):
     animation: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
     free: bool = False
     rarity: Literal['Common', 'Rare', 'Epic', 'Legendary'] = 'Common'
+    artwork: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
     media: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
     gold: int = Field(strict=True, ge=1, le=10000000)
     gems: int | None = Field(default=None, strict=True, ge=1, le=10000000)
@@ -78,6 +79,26 @@ def migrate(c):
         c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s) ON CONFLICT DO NOTHING',
                   (id, Jsonb(details.model_dump(mode='json'))))
 
+    c.execute("""CREATE TABLE IF NOT EXISTS arrow_market_categories259 (
+      name text PRIMARY KEY, slot text NOT NULL, enabled boolean NOT NULL DEFAULT true,
+      sort_order int NOT NULL DEFAULT 0, icon text NOT NULL DEFAULT '◆', description text NOT NULL DEFAULT '');
+      CREATE TABLE IF NOT EXISTS arrow_market_setup259 (id int PRIMARY KEY)""")
+    if c.execute('INSERT INTO arrow_market_setup259 VALUES(1) ON CONFLICT DO NOTHING RETURNING id').fetchone():
+        for i,(name,slot) in enumerate(SLOTS.items()):
+            if slot!='title':
+                c.execute('INSERT INTO arrow_market_categories259(name,slot,sort_order) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING',(name,slot,i))
+        for (details,) in c.execute('SELECT details FROM arrow_market_items187'):
+            item=Item.model_validate(details)
+            if slot_of(item)!='title':
+                c.execute('INSERT INTO arrow_market_categories259(name,slot,sort_order) VALUES(%s,%s,100) ON CONFLICT DO NOTHING',(item.category,slot_of(item)))
+
+def categories259(c):
+    return [dict(zip(('name','slot','enabled','order','icon','description'),r)) for r in c.execute(
+        'SELECT name,slot,enabled,sort_order,icon,description FROM arrow_market_categories259 ORDER BY sort_order,name')]
+
+def visible259(c,name):
+    return bool(c.execute('SELECT enabled FROM arrow_market_categories259 WHERE name=%s',(name,)).fetchone() == (True,))
+
 
 def slot_of(item):
     return SLOTS.get(item.category, item.category_slot)
@@ -100,6 +121,7 @@ def card(id, details, now):
 def catalogue(c, player):
     now = datetime.now(timezone.utc)
     items = []
+    cats={x['name']:x for x in categories259(c)}
     for id, details, owned, purchased in c.execute("""
         SELECT m.id,m.details,o.item IS NOT NULL,s.purchased FROM arrow_market_items187 m
         LEFT JOIN arrow_owned157 o ON o.item=m.id AND o.player=%s
@@ -107,6 +129,7 @@ def catalogue(c, player):
         ORDER BY m.id
     """, (player,)):
         item = card(id, details, now)
+        item['available'] = item['available'] and cats.get(item['category'],{}).get('enabled',False)
         if item['slot'] != 'title' and (item['available'] or owned):
             items.append(dict(item, owned=owned, acquired_at=purchased.isoformat() if purchased else None))
     return items
@@ -120,7 +143,7 @@ def buy(c, player, id, currency, expected=None):
     item = card(id, row[0], datetime.now(timezone.utc)) if row else None
     if c.execute('SELECT 1 FROM arrow_owned157 WHERE player=%s AND item=%s', (player, id)).fetchone():
         raise HTTPException(409, 'Already owned')
-    if not item or item['slot']=='title' or not item['available'] or (not item['free'] and item[currency + '_now'] is None):
+    if not item or not visible259(c,item['category']) or item['slot']=='title' or not item['available'] or (not item['free'] and item[currency + '_now'] is None):
         raise HTTPException(400, 'Item or currency unavailable')
     if item['free']:
         if expected not in (None,0):
