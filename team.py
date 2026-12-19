@@ -105,7 +105,7 @@ class TeamRoom:
             self.seats[2] = Seat(2, 'AI 1', 3)
             self.seats[3] = Seat(3, 'AI 2', 6)
             for i in (2,3):
-                self.seats[i].xp=dict(easy=0,normal=6500,hard=27500,expert=63000)[difficulty]
+                self.seats[i].xp=dict(easy=0,normal=24000,hard=126000,expert=360000)[difficulty]
                 self.seats[i].name='AI '+difficulty.title()
         self.lock = asyncio.Lock()
         self.phase, self.round, self.score = 'lobby', 1, [0, 0]

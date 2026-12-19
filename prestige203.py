@@ -5,7 +5,11 @@ ANCHORS = [(1,0),(5,1450),(10,6500),(20,27500),(30,63000),(40,112950),
 def tri(n):
     return n*(n-1)//2
 
+HERO_XP265=[0, 0, 450, 1350, 2700, 4500, 7286, 10629, 14529, 18986, 24000, 30000, 36600, 43800, 51600, 60000, 71647, 84071, 97271, 111247, 126000, 144000, 162900, 182700, 203400, 225000, 250000, 276000, 303000, 331000, 360000]
 def hero_threshold(n):
+    return HERO_XP265[n] if n<=30 else original_threshold(n)+297000
+
+def original_threshold(n):
     hero=2882050+145*(tri(n)-tri(200))
     for (a,x),(b,y) in zip(ANCHORS,ANCHORS[1:]):
         if n>b: continue
@@ -22,7 +26,7 @@ def hero_threshold(n):
     return hero
 
 def threshold(n):
-    return 750*((hero_threshold(n)+74)//75)
+    return 750*((original_threshold(n)+74)//75)
 
 def level(x):
     lo,hi=1,2

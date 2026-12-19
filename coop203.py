@@ -80,10 +80,10 @@ class Party:
             level=self.hero_levels237.get(p)
             if level in (1,30):
                 b.battle_level237=level
-                b.xp=0 if level==1 else 63000
+                b.xp=0 if level==1 else 360000
                 b.choices217=None
         for i,b in enumerate(self.boards[self.humans:],self.humans):
-            b.xp=dict(normal=6500,hard=27500,expert=63000)[self.diff]
+            b.xp=dict(normal=24000,hard=126000,expert=360000)[self.diff]
             b.name='AI teammate' if i==1 else self.diff.title()+' AI '+str(i-1)
         for b in self.boards:
             b.recover_until=0

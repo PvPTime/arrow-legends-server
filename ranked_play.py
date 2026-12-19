@@ -52,18 +52,7 @@ def new_board(room):
     return parse_puzzle(dict(BOARDS[index], paths=paths))
 
 
-def threshold216(n):
-    anchors = [(1,0),(5,1450),(10,6500),(20,27500),(30,63000)]
-    for (a,x),(b,y) in zip(anchors,anchors[1:]):
-        if n <= b:
-            d, span = n-a,b-a
-            first = {1:150,10:1450,20:2900}.get(a)
-            tri = lambda k: k*(k-1)/2
-            if first:
-                return x+first*d+int((y-x-first*span)*tri(d)/tri(span)+0.5)
-            return x+int((y-x)*(tri(n)-tri(a))/(tri(b)-tri(a))+0.5)
-    return 63000
-
+from prestige203 import hero_threshold as threshold216
 
 def power_bonus216(xp, slot, choices=None):
     schedule = ((4,16,30),(7,19,30),(10,22,30),(13,30))

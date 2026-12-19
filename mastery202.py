@@ -11,6 +11,21 @@ def migrate(c):
         mode text NOT NULL, match_id text NOT NULL, player bigint NOT NULL,
         hero smallint NOT NULL, amount smallint NOT NULL, PRIMARY KEY(mode,match_id,player))""")
 
+    # Keep the oldest legal allocations. No XP or account rows are rewritten.
+    from prestige203 import hero_threshold
+    c.execute("CREATE TABLE IF NOT EXISTS arrow_build217(player bigint, hero smallint, choices jsonb NOT NULL, PRIMARY KEY(player,hero))")
+    c.execute("CREATE TABLE IF NOT EXISTS hotem_cutover265(id int PRIMARY KEY)")
+    if c.execute("INSERT INTO hotem_cutover265 VALUES(1) ON CONFLICT DO NOTHING RETURNING id").fetchone():
+        c.execute("""WITH budgets AS (
+            SELECT b.player,b.hero,(SELECT count(*) FROM unnest(%s::bigint[]) AS t(level_xp)
+                WHERE t.level_xp<=coalesce(x.xp,0)) AS allowed
+            FROM arrow_build217 b LEFT JOIN arrow_xp202 x USING(player,hero))
+            UPDATE arrow_build217 b SET choices=coalesce((SELECT jsonb_agg(v ORDER BY pos)
+              FROM jsonb_array_elements(b.choices) WITH ORDINALITY AS e(v,pos)
+              WHERE pos<=q.allowed),'[]'::jsonb)
+            FROM budgets q WHERE b.player=q.player AND b.hero=q.hero AND jsonb_array_length(b.choices)>q.allowed""",
+            ([hero_threshold(n) for n in (4,7,10,16,19,22)],))
+
 def award(c,mode,key,player,hero,won):
     if mode not in ('Solo','Team'):return
     cur=c.execute("""WITH added AS (INSERT INTO arrow_awards202 VALUES(%s,%s,%s,%s,%s)
@@ -21,6 +36,10 @@ def award(c,mode,key,player,hero,won):
 
     if cur.fetchone() and prestige203.enabled(c):prestige203.credit(c,player,100 if won else 50)
 
+def budget265(xp):
+    from prestige203 import hero_threshold
+    return sum(xp>=hero_threshold(n) for n in (4,7,10,16,19,22))
+
 def read(players):
     ids=list(map(int,players))
     with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=6) as c:
@@ -30,7 +49,7 @@ def read(players):
             rows[str(p)]['xp'][h]=x
         c.execute("CREATE TABLE IF NOT EXISTS arrow_build217(player bigint, hero smallint, choices jsonb NOT NULL, PRIMARY KEY(player,hero))")
         for p,h,b in c.execute('SELECT player,hero,choices FROM arrow_build217 WHERE player=ANY(%s)',(ids,)):
-            rows[str(p)]['builds'][h]=b
+            rows[str(p)]['builds'][h]=b[:budget265(rows[str(p)]['xp'].get(h,0))]
         from skins232 import public
         for player in rows: rows[player]['skins']=public(c,player)
         return [rows[str(p)] for p in players]
