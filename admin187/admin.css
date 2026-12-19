@@ -30,3 +30,9 @@ nav, .actions { gap: 12px; }
 button.danger { background: #782c36; color: #fff; border-color: #d77c86; }
 .actions .danger { margin-inline-start: 12px; }
 @media (max-width: 600px) { .actions .danger { margin-inline-start: 0; flex-basis: 100%; } }
+
+/* Direct owner navigation and mobile-friendly lookup. */
+.returnGame260 { display:block;max-width:68rem;margin:.4rem auto;color:#f4cd7b;font-size:.9rem;text-decoration:none; }
+.playerSearch260 { display:flex;align-items:end;gap:.5rem;flex-wrap:wrap;margin-bottom:1rem; }
+.playerSearch260 label { flex:1 1 9rem; }
+.playerSearch260 button { flex:0 1 auto; }
