@@ -7,7 +7,7 @@ import secrets
 import re
 import warnings
 
-from fastapi import Cookie, HTTPException, Request, Response
+from fastapi import Cookie, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
 from urllib.parse import urlencode
 import requests
@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 ROOT = Path(__file__).with_name('admin187')
 COOKIE = 'arrow_admin187'
 MAX_MEDIA = 8 * 1024 * 1024
+OWNER_PLAYER260 = 6
 
 
 def digest(value):
@@ -35,6 +36,26 @@ def connection():
 
 def allowed_subjects():
     return [s.strip() for s in os.getenv('ARROW_ADMIN_GOOGLE_SUBS', '').split(',') if s.strip()]
+
+
+def owner_menu_allowed260(player, google_subject):
+    """The owner shortcut requires BOTH the server-resolved ID and the existing
+    Google subject allowlist. A guest, a claimed ID, or client state is not proof."""
+    return (str(player) == str(OWNER_PLAYER260)
+            and isinstance(google_subject, str)
+            and bool(google_subject)
+            and google_subject in allowed_subjects())
+
+
+def owner_menu_status260(c, credential):
+    row = c.execute("""
+        SELECT a.player_id,a.google_sub FROM arrow_guest_accounts a
+        WHERE a.player_id=%s AND
+          (a.credential_hash=%s OR EXISTS (
+           SELECT 1 FROM arrow_device_sessions d
+           WHERE d.player_id=a.player_id AND d.credential_hash=%s))
+    """, (OWNER_PLAYER260, digest(credential), digest(credential))).fetchone()
+    return bool(row and owner_menu_allowed260(*row))
 
 
 def require_admin(c, token):
@@ -89,6 +110,10 @@ def clean_media(raw, mime):
     raise HTTPException(415, 'Upload a valid PNG, JPEG, GIF, WebP or MP3 within the displayed limits')
 
 
+class OwnerMenu260(BaseModel):
+    token: str = Field(pattern=r"^[0-9a-f]{64}$", min_length=64, max_length=64)
+
+
 class Login(BaseModel):
     credential: str = Field(max_length=8192)
 
@@ -130,6 +155,19 @@ def install(app):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         return response
+
+    @app.post('/account/admin260')
+    def owner_menu(body: OwnerMenu260, response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        # No role, player ID, or Google subject from client input is trusted.
+        # This endpoint never issues an administrative session or exposes a subject.
+        try:
+            with connection() as c:
+                allowed=owner_menu_status260(c, body.token)
+        except psycopg.Error:
+            raise HTTPException(503, 'Account service unavailable') from None
+        return {'admin': allowed}
 
     @app.get('/admin')
     def shell():
@@ -434,6 +472,24 @@ def install(app):
             return {'items': rows, 'purchases': sum(row[2] for row in rows),
                     'gold': sum(row[3] for row in rows), 'gems': sum(row[4] for row in rows), 'revenue_pence': amount}
 
+    @app.get('/admin/api/diagnostics260')
+    def diagnostics260(arrow_admin187: str = Cookie(default='')):
+        with connection() as c:
+            require_admin(c, arrow_admin187)
+            accounts, linked = c.execute(
+                "SELECT count(*),count(*) FILTER (WHERE google_sub IS NOT NULL) FROM arrow_guest_accounts"
+            ).fetchone()
+            modes = c.execute("""
+                SELECT mode,count(DISTINCT id) FROM arrow_performance189
+                WHERE played>now()-interval '24 hours' AND mode IN ('Solo','Team')
+                GROUP BY mode
+            """).fetchall()
+            items = c.execute('SELECT count(*) FROM arrow_market_items187').fetchone()[0]
+            activity = c.execute("SELECT count(*) FROM arrow_market_activity187 WHERE changed>now()-interval '24 hours'").fetchone()[0]
+            return {'database': 'connected', 'accounts': accounts, 'linked_accounts': linked,
+                    'recorded_matches_24h': dict(modes), 'marketplace_items': items,
+                    'admin_events_24h': activity, 'checked_at': datetime.now(timezone.utc).isoformat()}
+
     @app.get('/admin/api/activity')
     def activity(before: int = 9223372036854775807, arrow_admin187: str = Cookie(default='')):
         with connection() as c:
@@ -442,7 +498,7 @@ def install(app):
                              (before,)).fetchall()
 
     @app.get('/admin/api/players')
-    def players(after: int = 0, arrow_admin187: str = Cookie(default='')):
+    def players(after: int = Query(default=0,ge=0,le=9223372036854775807), player: int | None = Query(default=None,ge=1,le=9223372036854775807), arrow_admin187: str = Cookie(default='')):
         with connection() as c:
             require_admin(c, arrow_admin187)
             return c.execute("""
@@ -450,5 +506,6 @@ def install(app):
                     coalesce(w.gold,0),coalesce(w.gems,0)
                 FROM arrow_guest_accounts a LEFT JOIN arrow_nicknames n ON n.player=a.player_id
                 LEFT JOIN arrow_wallet157 w ON w.player=a.player_id
-                WHERE a.player_id>%s ORDER BY a.player_id LIMIT 100
-            """, (after,)).fetchall()
+                WHERE a.player_id>%s AND (%s::bigint IS NULL OR a.player_id=%s::bigint)
+                ORDER BY a.player_id LIMIT 100
+            """, (after,player,player)).fetchall()
