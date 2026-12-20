@@ -140,6 +140,8 @@ class Lifecycle(BaseModel):
     retired: bool
 
 def install(app):
+    from vipadmin269 import install as install_vip_admin
+    install_vip_admin(app,connection,require_admin,audit)
     @app.middleware('http')
     async def admin_headers(request, call_next):
         if not request.url.path.startswith('/admin/api/'):

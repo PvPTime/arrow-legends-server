@@ -58,7 +58,16 @@ def migrate(c):
         id text PRIMARY KEY, attempt text NOT NULL REFERENCES arrow_vip_attempt268(id),
         amount integer NOT NULL, paid_until bigint NOT NULL, credited boolean NOT NULL DEFAULT false,
         received timestamptz NOT NULL DEFAULT now()
-    )""")
+    );
+    CREATE TABLE IF NOT EXISTS arrow_vip_control269 (
+        singleton integer PRIMARY KEY CHECK (singleton=1),
+        mode text NOT NULL CHECK (mode IN ('closed','owner','public')),
+        revision bigint NOT NULL DEFAULT 0,
+        changed timestamptz NOT NULL DEFAULT now()
+    );
+    INSERT INTO arrow_vip_control269(singleton,mode) VALUES (1,'closed') ON CONFLICT DO NOTHING
+    """)
+    c.execute("ALTER TABLE arrow_vip_event268 ADD COLUMN IF NOT EXISTS event_type text")
 
 def connection():
     return psycopg.connect(os.environ['DATABASE_URL'], connect_timeout=8, row_factory=dict_row)
@@ -79,13 +88,20 @@ def linked(c, player):
     row=c.execute('SELECT google_sub FROM arrow_guest_accounts WHERE player_id=%s',(player,)).fetchone()
     return bool(row and (row['google_sub'] if isinstance(row,dict) else row[0]))
 
-def launch_mode():
-    mode=os.getenv('HOTEM_VIP_CHECKOUT','closed').strip().lower()
+def emergency_closed():
+    return os.getenv('HOTEM_VIP_EMERGENCY_CLOSE','').strip().lower() in ('1','true','yes','on')
+
+def stored_mode(c):
+    row=c.execute('SELECT mode FROM arrow_vip_control269 WHERE singleton=1').fetchone()
+    mode=(row['mode'] if isinstance(row,dict) else row[0]) if row else 'closed'
     return mode if mode in ('owner','public') else 'closed'
+
+def launch_mode(c):
+    return 'closed' if emergency_closed() else stored_mode(c)
 
 def checkout_allowed(c, player):
     if not config():return False
-    mode=launch_mode()
+    mode=launch_mode(c)
     return (mode=='owner' and owner(c,player)) or (mode=='public' and linked(c,player))
 
 def access_until(c, player):
@@ -102,7 +118,7 @@ def admin_summary(c):
         count(DISTINCT player) FILTER (WHERE plan='founding' AND (ever_paid OR status NOT IN ('expired','canceled','incomplete_expired'))),
         count(*) FILTER (WHERE status IN ('reserved','open')) FROM arrow_vip_attempt268""",(int(time.time()),)).fetchone()
     paid,pence=c.execute('SELECT count(*),coalesce(sum(amount),0) FROM arrow_vip_invoice268').fetchone()
-    return dict(active=row[0],founding=row[1],pending=row[2],paid=paid,pence=pence,checkout_mode=launch_mode(),configured=bool(config()))
+    return dict(active=row[0],founding=row[1],pending=row[2],paid=paid,pence=pence,checkout_mode=launch_mode(c),configured=bool(config()))
 
 def founding_left(c):
     row = c.execute("""SELECT count(DISTINCT player) AS used FROM arrow_vip_attempt268
@@ -293,7 +309,7 @@ def reconcile(c,row):
 
 def get_state(c,player):
     row=last_row(c,player)
-    return dict(mode='live',checkout_mode=launch_mode(),configured=bool(config()),
+    return dict(mode='live',checkout_mode=launch_mode(c),configured=bool(config()),
         checkout_available=bool(checkout_allowed(c,player)),owner=owner(c,player),linked=linked(c,player),
         active=bool(row and row['status'] in ('active','past_due') and row['paid_until']>int(time.time())),
         status=row['status'] if row else 'none',plan=row['plan'] if row else None,
@@ -338,7 +354,7 @@ def process_event(c,event):
             row=c.execute('SELECT * FROM arrow_vip_attempt268 WHERE id=%s',(attempt,)).fetchone()
         if row and sid:
             refresh_subscription(c,row,sid,identifier(obj,'in_') if typ in ('invoice.paid','invoice.payment_succeeded') else None)
-    c.execute('INSERT INTO arrow_vip_event268(id) VALUES (%s) ON CONFLICT DO NOTHING',(eid,))
+    c.execute('INSERT INTO arrow_vip_event268(id,event_type) VALUES (%s,%s) ON CONFLICT DO NOTHING',(eid,typ))
 
 class Auth(BaseModel):
     token:str=Field(max_length=64)
@@ -378,12 +394,12 @@ def install(app,lookup):
     def checkout(body:Checkout):
         p=account(body)
         with connection() as c:
-            purchaser(c,p);lock(c)
+            lock(c);purchaser(c,p)
             reconcile(c,last_row(c,p))
             row=reserve(c,p,body.plan)
             attempt=row['id']
         with connection() as c:
-            purchaser(c,p);lock(c)
+            lock(c);purchaser(c,p)
             row=c.execute('SELECT * FROM arrow_vip_attempt268 WHERE id=%s',(attempt,)).fetchone()
             if row['status'] not in ('reserved','open') or row['subscription_id'] or row['plan']!=body.plan:
                 raise HTTPException(409,'You already have a subscription. Open Manage Subscription.')
