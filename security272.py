@@ -1,4 +1,5 @@
 """V272 defence in depth. Limits are local to each worker, not a substitute for edge protection."""
+import play273
 import hashlib
 import json
 import re
@@ -49,7 +50,7 @@ class SecurityMiddleware:
         if kind == 'websocket':
             origin = headers.get(b'origin')
             # Native clients and protocol tests may omit Origin. Authentication is still required.
-            if origin and origin != GAME_ORIGIN.encode():
+            if origin and origin not in [allowed.encode() for allowed in play273.origins()]:
                 record('socket_origin_rejected')
                 return await send({'type':'websocket.close','code':1008})
             if not allow(('socket',peer), 2, 30):
@@ -177,7 +178,7 @@ def owner(c,player):
     return bool(row and owner_menu_allowed260(player,value(row,'google_sub')))
 
 def play_allowed(c, player):
-    return state(c)['mode']=='open' or owner(c,player) or is_tester(c,player)
+    return (not play273.PLAY_CONTEXT.get() and state(c)['mode']=='open') or owner(c,player) or is_tester(c,player)
 
 class Auth(BaseModel):
     token:str=Field(pattern=r'^[0-9a-f]{64}$')
@@ -212,7 +213,7 @@ def install(app, lookup):
         if not p:raise HTTPException(401,'Connect your account')
         with connection() as c:
             s=state(c)
-            return dict(mode=s['mode'],tester=is_tester(c,p),online_allowed=play_allowed(c,p))
+            return dict(mode='invite_only' if play273.PLAY_CONTEXT.get() else s['mode'],tester=is_tester(c,p),online_allowed=play_allowed(c,p))
     @app.get('/admin/api/security272')
     def read(arrow_admin187:str=Cookie(default='')):
         with connection() as c:

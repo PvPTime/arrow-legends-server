@@ -1,3 +1,4 @@
+import play273
 import security272
 import combo234
 import vip268
@@ -20,7 +21,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V272 ready'}
+def health(): return {'status':'HOTEM: Arrows V273 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -256,7 +257,8 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 app.add_middleware(security272.SecurityMiddleware)
-app.add_middleware(CORSMiddleware, allow_origins=['https://spring-queen-3987.kgilaitis.workers.dev'], allow_methods=['POST','GET'], allow_headers=['Content-Type'])
+app.add_middleware(play273.PlayChannelMiddleware)
+app.add_middleware(CORSMiddleware, allow_origins=play273.origins(), allow_methods=['POST','GET'], allow_headers=['Content-Type'])
 @app.exception_handler(RequestValidationError)
 async def invalid_payload272(request, exc):
     # Do not echo authentication tokens, checkout acknowledgements or supplied values.
