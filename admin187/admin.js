@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const statusLine = $('status');
 const view = $('view');
 const sections = ['Dashboard', 'Manage items', 'Deleted items', 'Add new item', 'Manage categories', 'Currency pricing', 'Discounts',
-    'Scheduled releases', 'Limited editions', 'Sales statistics', 'VIP Management', 'Player accounts', 'Game diagnostics', 'Activity history', 'Security settings'];
+    'Scheduled releases', 'Limited editions', 'Sales statistics', 'VIP Management', 'Gold Purchase Management', 'Player accounts', 'Game diagnostics', 'Activity history', 'Security settings'];
 const game = 'https://spring-queen-3987.kgilaitis.workers.dev/';
 let objectUrl;
 function discardPreview() {
@@ -11,7 +11,7 @@ function discardPreview() {
     objectUrl = undefined;
 }
 const shortcuts260 = new Map([
-    ['marketplace','Manage items'],['vip','VIP Management'],['players','Player accounts'],['sales','Sales statistics'],
+    ['marketplace','Manage items'],['vip','VIP Management'],['gold','Gold Purchase Management'],['players','Player accounts'],['sales','Sales statistics'],
     ['diagnostics','Game diagnostics'],['activity','Activity history'],['dashboard','Dashboard']
 ]);
 const pendingSection260 = 'hotemAdminNavigation260';
@@ -258,6 +258,7 @@ async function show(section, cursor, playerFilter = '') {
     node(view, 'h2', section);
     if (section === 'Add new item') return editor();
     if (section === 'VIP Management') return vipManager269(request);
+    if (section === 'Gold Purchase Management') return goldManager270(request);
     if (section === 'Security settings') {
         node(view, 'p', 'Signed in as Player #' + context.player + '. Sessions expire after 15 minutes of inactivity or 8 hours total.');
         node(view, 'p', 'Administrator access is controlled by Google account identities in the server configuration. Player #6 has the in-game owner shortcut only when its linked Google identity is allowlisted.');
@@ -367,9 +368,9 @@ async function open() {
     $('login').hidden = true;
     $('workspace').hidden = false;
     if(String(context.player)!=='6'){
-        for(const button of $('navigation').children)if(button.textContent==='VIP Management')button.hidden=true;
-        if(selected==='VIP Management')selected='Dashboard';
-    }else for(const button of $('navigation').children)if(button.textContent==='VIP Management')button.hidden=false;
+        for(const button of $('navigation').children)if(['VIP Management','Gold Purchase Management'].includes(button.textContent))button.hidden=true;
+        if(['VIP Management','Gold Purchase Management'].includes(selected))selected='Dashboard';
+    }else for(const button of $('navigation').children)if(['VIP Management','Gold Purchase Management'].includes(button.textContent))button.hidden=false;
     try { sessionStorage.removeItem(pendingSection260); } catch {}
     await show(selected);
 }
@@ -419,6 +420,7 @@ async function vipManager269(request) {
     const label=node(confirmations,'label');
     const phraseLabel=node(label,'span','Confirmation phrase');
     const phrase=node(label,'input');phrase.type='text';phrase.autocomplete='off';phrase.maxLength=40;
+    const localStatus=node(control,'p','');localStatus.setAttribute('role','status');
     const apply=node(control,'button','Close new checkout');apply.type='button';apply.className='danger';
     mode.onchange=()=>{
         chosen=mode.value;confirmations.hidden=chosen==='closed';
@@ -429,14 +431,14 @@ async function vipManager269(request) {
     };
     apply.onclick=async ()=>{
         if(chosen==='closed'&&!confirm('Stop creating new VIP checkouts? Existing Stripe checkout links and subscriptions are not canceled.'))return;
-        if(chosen!=='closed'&&(!account.checked||!policies.checked||!webhook.checked||phrase.value!==phrase.placeholder)){
-            statusLine.textContent='Complete all readiness confirmations and enter the exact displayed phrase.';return;
+        if(chosen!=='closed'&&(!account.checked||!policies.checked||!webhook.checked||phrase.value.trim()!==phrase.placeholder)){
+            localStatus.textContent='Complete all readiness confirmations and enter the exact displayed phrase.';return;
         }
         apply.disabled=true;statusLine.textContent='Saving checkout availability…';
         try{
-            await api('vip269/mode',{mode:chosen,expected_revision:data.revision,confirmation:phrase.value,account_ready:account.checked,policies_ready:policies.checked,webhook_ready:webhook.checked});
+            await api('vip269/mode',{mode:chosen,expected_revision:data.revision,confirmation:phrase.value.trim(),account_ready:account.checked,policies_ready:policies.checked,webhook_ready:webhook.checked});
             if(request===generation){await show('VIP Management');statusLine.textContent='Checkout availability saved.';}
-        }catch(e){statusLine.textContent=e.message;}finally{apply.disabled=false;}
+        }catch(e){localStatus.textContent=e.message;statusLine.textContent=e.message;}finally{apply.disabled=false;}
     };
     const diagnostic=node(view,'article');node(diagnostic,'h3','Stripe live diagnostics');
     node(diagnostic,'p',summary.configured?'Live key and signing-secret formats present. Provider checks are not yet run.':'Live billing configuration missing or invalid.');
@@ -510,4 +512,107 @@ async function vipManager269(request) {
     filter.onsubmit=e=>{e.preventDefault();page=0;load();};
     action(filter,'Clear search',()=>{player.value='';page=0;return load();});
     await load();
+}
+
+async function goldManager270(request) {
+    const d=await api('gold270');if(request!==generation)return;
+    const money=p=>new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(Number(p)/100);
+    const date=t=>t?new Date(t).toLocaleString('en-GB'):'—';
+    const int=n=>Number(n).toLocaleString('en-GB');
+    const link=(p,label,url)=>{const a=node(p,'a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.className='vipLink269';return a;};
+    node(view,'p','LIVE · One-time Gold purchases. VIP subscriptions have separate availability, prices, webhook and records.');
+    const cards=node(view,'div');cards.className='cards vipMetrics269';
+    for(const [label,val] of [['Paid orders',int(d.summary.paid)],['Gross sales',money(d.summary.gross)],['Refunds',money(d.summary.refunded)],['Pending',int(d.summary.pending)],['Failed / expired',int(d.summary.failed)],['Gold issued',int(d.summary.gold_issued)],['Gold reversed',int(d.summary.gold_revoked)],['Gold still to reconcile',int(d.summary.outstanding)]]){
+        const c=node(cards,'article');node(c,'h3',label);node(c,'strong',val);
+    }
+    node(view,'small','Gross sales exclude payout and fee calculations. Existing legacy orders have a migration date where the original creation date was unavailable.');
+    const controls=node(view,'article');node(controls,'h3','Gold checkout availability');
+    const modes={closed:'Closed',owner:'Owner only · real money',public:'Public · Google-linked players'};
+    const current=node(controls,'p',modes[d.effective_mode]);current.className='vipMode269 '+d.effective_mode;
+    node(controls,'p','Last changed: '+date(d.changed)+'. Saved mode: '+modes[d.mode]+'. Closing new checkout does not invalidate existing Stripe checkout links or block payment fulfilment.');
+    if(!d.configured||d.emergency_closed)node(controls,'p',d.emergency_closed?'Gold emergency close is active in Render.':'Separate live Gold API key / webhook configuration is required.');
+    const mode=node(controls,'select');mode.setAttribute('aria-label','New Gold checkout availability');for(const [k,v] of Object.entries(modes))mode.add(new Option(v,k));mode.value='closed';
+    const approvals=node(controls,'div');approvals.hidden=true;
+    const check=label=>{const l=node(approvals,'label');l.className='vipCheck269';const i=node(l,'input');i.type='checkbox';node(l,'span',label);return i};
+    const account=check('The live Stripe account supports one-time Gold purchases, and the product and tax settings are appropriate.');
+    const policies=check('I reviewed Gold purchase policy, statutory rights, immediate supply consent, and durable purchase confirmations/receipts.');
+    const webhook=check('I confirmed the separate live Gold snapshot webhook, required events and matching signing secret.');
+    const label=node(approvals,'label');const labelText=node(label,'span','');const phrase=node(label,'input');phrase.type='text';phrase.autocomplete='off';phrase.maxLength=60;
+    const feedback=node(controls,'p');feedback.setAttribute('role','status');
+    const apply=node(controls,'button','Close new Gold checkout');apply.type='button';
+    mode.onchange=()=>{const open=mode.value!=='closed';approvals.hidden=!open;phrase.value='';account.checked=policies.checked=webhook.checked=false;phrase.placeholder=mode.value==='owner'?'ENABLE OWNER GOLD':'ENABLE PUBLIC GOLD';labelText.textContent='Type '+phrase.placeholder;apply.textContent=open?'Save Gold availability':'Close new Gold checkout';feedback.textContent='';};
+    apply.onclick=async()=>{
+        if(mode.value!=='closed'&&(!account.checked||!policies.checked||!webhook.checked||phrase.value.trim()!==phrase.placeholder)){feedback.textContent='Complete the confirmations and type the displayed phrase.';return;}
+        if(mode.value==='closed'&&!confirm('Close new Gold checkout? Existing Stripe sessions can still complete.'))return;
+        apply.disabled=true;feedback.textContent='Saving…';
+        try{await api('gold270/mode',{mode:mode.value,expected_revision:d.revision,confirmation:phrase.value.trim(),account_ready:account.checked,policies_ready:policies.checked,webhook_ready:webhook.checked});if(request===generation)await show('Gold Purchase Management');}
+        catch(e){feedback.textContent=e.message;}finally{apply.disabled=false;}
+    };
+    const packages=node(view,'article');node(packages,'h3','Gold packages');
+    node(packages,'p','Existing package amounts and GBP prices are retained. Create matching live, one-time, tax-inclusive Prices in Stripe, then paste the price_ IDs here. Close checkout before changing the catalogue. Disable a package instead of deleting its purchase records.');
+    const packageGrid=node(packages,'div');packageGrid.className='cards goldPackages270';
+    function packageEditor(p){
+        const form=node(packageGrid,'form');form.className='goldPackageAdmin270';
+        const field=(label,value,type='text')=>{const l=node(form,'label',label);const i=node(l,'input');i.type=type;i.value=value??'';return i;};
+        const goldInput=field('Gold quantity',p.gold,'number');goldInput.min=1;goldInput.max=1000000;goldInput.step=1;goldInput.required=true;goldInput.readOnly=!!p.gold;
+        const amount=field('Price in pence (99 = £0.99)',p.amount,'number');amount.min=50;amount.max=100000;amount.required=true;amount.step=1;
+        const price=field('Live Stripe Price ID',p.price);price.placeholder='price_…';price.pattern='price_[A-Za-z0-9_]+';
+        const enable=node(form,'label','Enabled');enable.className='vipCheck269';const enabled=node(enable,'input');enabled.type='checkbox';enabled.checked=p.enabled??true;
+        const save=node(form,'button',p.gold?'Save package':'Add package');save.type='submit';save.disabled=d.mode!=='closed';
+        const info=node(form,'p');info.setAttribute('role','status');
+        form.onsubmit=async event=>{
+            event.preventDefault();if(d.mode!=='closed'||!form.reportValidity())return;
+            save.disabled=true;info.textContent='Saving…';
+            try{await api('gold270/package',{gold:Number(goldInput.value),amount:Number(amount.value),price:price.value.trim()||null,enabled:enabled.checked,expected_revision:d.revision});if(request===generation)await show('Gold Purchase Management');}
+            catch(e){info.textContent=e.message;}finally{save.disabled=false;}
+        };
+    }
+    d.packs.forEach(packageEditor);packageEditor({enabled:true});
+    const diagnostic=node(view,'article');node(diagnostic,'h3','Live Gold Stripe diagnostics');
+    node(diagnostic,'p','Webhook URL: '+d.webhook_url);node(diagnostic,'p','Signed live events recorded: '+d.webhook.count+' · Last: '+date(d.webhook.last));
+    const req=node(diagnostic,'details');node(req,'summary','Required webhook events');const ul=node(req,'ul');d.events.forEach(t=>node(ul,'li',t));
+    const links=node(diagnostic,'div');links.className='actions';
+    link(links,'Stripe products','https://dashboard.stripe.com/products');link(links,'Stripe Workbench','https://dashboard.stripe.com/workbench/webhooks');
+    const results=node(diagnostic,'div');
+    action(diagnostic,'Verify live Gold prices & webhook',async()=>{
+        results.replaceChildren();node(results,'p','Checking…');
+        try{
+            const r=await api('gold270/diagnostics');if(request!==generation)return;results.replaceChildren();
+            node(results,'p','Separate live Gold key and webhook secret: '+(r.configured?'Configured':'Missing or invalid'));
+            for(const p of r.prices){const line=node(results,'div');line.className='vipResult269';node(line,'strong',int(p.gold)+' Gold · '+money(p.amount));const status=node(line,'p',p.enabled?(p.ok?'PASS — ':'NOT VERIFIED — ')+p.detail:'Disabled');status.className=p.ok?'vipPass269':'vipWarn269';}
+            node(results,'p',r.webhook.detail);node(results,'p','No live purchase or refund was made. Stripe account activation and successful signed delivery are separate checks.');
+        }catch(e){results.replaceChildren();node(results,'p',e.message);}
+    });
+    const records=node(view,'article');node(records,'h3','Gold purchase history & refunds');
+    node(records,'p','Refund money in Stripe Dashboard only. Reconcile verifies the Stripe payment and successful refunds, credits uncredited paid orders, and reverses refunded Gold up to the available wallet balance. Any shortfall stays visible.');
+    const filter=node(records,'form');filter.className='playerSearch260';
+    const pl=node(filter,'label','Player ID (optional)');const player=node(pl,'input');player.type='text';player.inputMode='numeric';player.pattern='[1-9][0-9]{0,18}';
+    const sl=node(filter,'label','Status');const status=node(sl,'select');for(const [v,n] of [['all','All'],['paid','Paid'],['pending','Pending'],['failed','Failed / expired'],['refunded','Refunded']])status.add(new Option(n,v));
+    const find=node(filter,'button','Search');find.type='submit';const content=node(records,'div');let page=0,serial=0;
+    const load=async()=>{
+        const n=++serial;content.replaceChildren();node(content,'p','Loading…');
+        const params=new URLSearchParams({page:String(page),status:status.value});if(player.value.trim())params.set('player',player.value.trim());
+        try{
+            const r=await api('gold270/records?'+params);if(n!==serial||request!==generation)return;content.replaceChildren();
+            if(!r.rows.length)node(content,'p','No matching live Gold orders.');
+            for(const row of r.rows){
+                const item=node(content,'section');item.className='vipRecord269';
+                node(item,'h3','Player #'+row.player+' · '+int(row.gold)+' Gold · '+money(row.amount));
+                node(item,'p','Status: '+row.state+' · Created: '+date(row.created)+(row.legacy?' (migration date possible)':'')+' · Paid: '+date(row.paid));
+                node(item,'p','Order: '+row.id);
+                if(row.refunded_pence)node(item,'p','Refunded '+money(row.refunded_pence)+' · Gold reversed '+int(row.revoked_gold)+' · Outstanding '+int(row.outstanding_gold));
+                if(row.stripe_intent)link(item,'Open Stripe payment','https://dashboard.stripe.com/payments/'+encodeURIComponent(row.stripe_intent));
+                if(row.stripe_session)node(item,'small','Checkout: '+row.stripe_session);
+                const note=node(item,'p');note.setAttribute('role','status');
+                const b=action(item,'Reconcile payment / refunded Gold',async()=>{
+                    if(!confirm('Verify this order against Stripe and reconcile Gold? No refund will be sent by HOTEM.'))return;
+                    try{const result=await api('gold270/reconcile',{order:row.id});note.textContent='Verified: '+result.state+' · Outstanding Gold '+int(result.outstanding_gold);if(request===generation)await show('Gold Purchase Management');}catch(e){note.textContent=e.message;}
+                });b.disabled=!d.configured;
+            }
+            const paging=node(content,'div');paging.className='actions';
+            action(paging,'Previous',()=>{if(page>0){page--;return load();}}).disabled=page===0;
+            action(paging,'Next',()=>{if(r.more){page++;return load();}}).disabled=!r.more;
+        }catch(e){if(n===serial){content.replaceChildren();node(content,'p',e.message);}}
+    };
+    filter.onsubmit=e=>{e.preventDefault();page=0;load();};load();
 }
