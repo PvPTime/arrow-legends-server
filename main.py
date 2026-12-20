@@ -1,4 +1,5 @@
 import combo234
+import vip267
 import intelligence, team189, mastery202
 import asyncio
 from starlette.concurrency import run_in_threadpool
@@ -18,7 +19,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V258 ready'}
+def health(): return {'status':'HOTEM: Arrows V267 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -526,9 +527,11 @@ def migrate187():
         migrate_royal(conn)
         migrate_market(conn)
         intelligence.migrate(conn)
+        vip267.migrate(conn)
 
 install_admin(app)
 install_payments(app, lookup_player)
+vip267.install(app, lookup_player)
 intelligence.install(app, lookup_player)
 team189.install(app, lookup_player, team_party_players, can_pair)
 intelligence.practice(app,lookup_player)

@@ -51,11 +51,15 @@ def read(players):
         for p,h,b in c.execute('SELECT player,hero,choices FROM arrow_build217 WHERE player=ANY(%s)',(ids,)):
             rows[str(p)]['builds'][h]=b[:budget265(rows[str(p)]['xp'].get(h,0))]
         from skins232 import public
-        for player in rows: rows[player]['skins']=public(c,player)
+        import vip267
+        for player in rows:
+            rows[player]['skins']=public(c,player)
+            rows[player]['vip_test_until']=vip267.access_until(c,player)
         return [rows[str(p)] for p in players]
 
 def equip(board,account):
     board.name=account['name']
+    board.vip_test_until=account.get('vip_test_until',0)
     board.xp=account['xp'].get(board.hero,0)
     board.skin232=account.get('skins',{}).get(str(board.hero))
     board.choices217=account.get('builds',{}).get(board.hero)

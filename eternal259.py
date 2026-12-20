@@ -72,6 +72,10 @@ def standings(c,p,mode,hero=-1):
     elif personal[4]:status='warning' if me[7] else 'active'
     elif progress==10:status='placement';progress=0
     nearby=[row(r) for r in rows if personal[4] and r[4] and abs(r[4]-personal[4])<=2] if hero==-1 else []
-    # Exact personal hero rank outside publicly visible top 100 remains future VIP functionality.
-    if hero>=0:personal[4]=None
-    return dict(rows=top,me=personal,lifetime=personal[2:4],total=total,status=status,progress=progress,nearby=nearby)
+    # The public top 100 stays free. Enhanced personal rank is server-authorized.
+    if hero>=0:
+        import vip267
+        vip=vip267.active(c,p)
+        if not vip:personal[4]=None
+    else:vip=False
+    return dict(rows=top,me=personal,lifetime=personal[2:4],total=total,status=status,progress=progress,nearby=nearby,vip_test=vip)

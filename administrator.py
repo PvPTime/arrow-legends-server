@@ -469,7 +469,8 @@ def install(app):
             """, (start_period,)).fetchall()
             amount = c.execute("SELECT coalesce(sum(amount),0) FROM arrow_market_orders187 WHERE live AND paid>=coalesce(date_trunc(%s,now(),'UTC'),'-infinity')",
                                (start_period,)).fetchone()[0]
-            return {'items': rows, 'purchases': sum(row[2] for row in rows),
+            from vip267 import admin_summary
+            return {'vip_test':admin_summary(c), 'items': rows, 'purchases': sum(row[2] for row in rows),
                     'gold': sum(row[3] for row in rows), 'gems': sum(row[4] for row in rows), 'revenue_pence': amount}
 
     @app.get('/admin/api/diagnostics260')
