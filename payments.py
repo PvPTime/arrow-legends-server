@@ -322,15 +322,16 @@ def reserve(c,p,body):
 
 def create_session(row):
     verify_price(row)
-    # Standard Stripe Checkout (not a VIP subscription). GBP amount is
-    # immutable; adaptive currency conversion and extra pricing are not used.
+    # Managed Payments one-time Checkout (not a VIP subscription).
+    # Stripe requires Adaptive Pricing for Managed Payments; omit the override.
+    # The immutable order and settlement checks still use the integration GBP amount.
     return stripe('POST','checkout/sessions',{
         'mode':'payment','line_items[0][price]':row['stripe_price'],'line_items[0][quantity]':1,
         'success_url':GAME+'?gold270=success&order='+row['id'],
         'cancel_url':GAME+'?gold270=cancel&order='+row['id'],
         'metadata[arrow_order]':row['id'],'metadata[hotem_gold_terms]':TERMS,
         'payment_intent_data[metadata][arrow_order]':row['id'],
-        'client_reference_id':str(row['player']),'adaptive_pricing[enabled]':'false',
+        'client_reference_id':str(row['player']),'managed_payments[enabled]':'true',
         'expires_at':int(row['created'].timestamp())+3600
     },'hotem-gold-'+row['id'])
 
