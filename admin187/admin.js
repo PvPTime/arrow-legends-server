@@ -331,7 +331,7 @@ async function show(section, cursor, playerFilter = '') {
         }
         node(view, 'p', stats.purchases + ' purchases · ' + stats.gold + ' Gold · ' + stats.gems + ' Gems');
         node(view, 'p', 'Verified live sales: £' + (stats.revenue_pence / 100).toFixed(2) + ' gross · UTC periods');
-        if(stats.vip_test){const v=stats.vip_test;node(view,'h3','VIP sandbox — all time');node(view,'p',v.active+' active test memberships · '+v.paid+' paid test invoices · £'+(v.pence/100).toFixed(2)+' simulated gross');node(view,'p',v.founding+' Founding reservations or paid places · '+v.pending+' pending checkout(s). No real revenue.');}
+        if(stats.vip_live){const v=stats.vip_live;node(view,'h3','VIP live — all time');node(view,'p',v.active+' active memberships · '+v.paid+' paid invoices · £'+(v.pence/100).toFixed(2)+' gross invoiced (before refunds, fees and tax)');node(view,'p',v.founding+' Founding reservations or paid places · '+v.pending+' pending checkout(s). Checkout: '+v.checkout_mode+'.');}
         for (const [, name, count, gold, gems] of stats.items) node(view, 'p', name + ' · ' + count + ' sold · ' + gold + ' Gold · ' + gems + ' Gems');
         return;
     }
