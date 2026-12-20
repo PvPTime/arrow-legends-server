@@ -44,6 +44,16 @@ class GoldTests(unittest.TestCase):
     def balance(self):return self.db.execute('SELECT gold FROM arrow_wallet157 WHERE player=6').fetchone()['gold']
     def refund(self,amount):
         self.refunded=amount;self.session['payment_intent']['latest_charge']['amount_refunded']=amount
+    def test_beta_tester_blocks_new_checkout(self):
+        self.db.c.execute('CREATE TABLE arrow_beta272 (player INTEGER PRIMARY KEY)')
+        self.db.c.execute('INSERT INTO arrow_beta272 VALUES(6)')
+        with patch.object(g,'config',return_value=True),patch.object(g,'emergency_closed',return_value=False):
+            self.assertFalse(g.allowed(self.db,6))
+        # Already-created paid orders and refunds still settle normally.
+        self.settle()
+        self.assertEqual(self.balance(),775)
+        self.refund(99);self.settle()
+        self.assertEqual(self.balance(),275)
     def test_paid_once_and_partial_refund(self):
         self.settle();self.settle()
         self.assertEqual(self.balance(),775)

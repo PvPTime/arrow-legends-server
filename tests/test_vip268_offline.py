@@ -91,6 +91,7 @@ class Offline(unittest.TestCase):
             for p,s in [(6,'owner'),(7,'other'),(8,None)]:c.execute('INSERT INTO arrow_guest_accounts VALUES (%s,%s)',(p,s))
             vip.migrate(c)
             vip.migrate(c)
+            c.execute("CREATE TABLE arrow_beta272 (player BIGINT PRIMARY KEY)")
             self.assertEqual(vip.stored_mode(c),'closed')
             c.execute("UPDATE arrow_vip_control269 SET mode='owner' WHERE singleton=1")
             c.execute('CREATE TABLE arrow_vip_attempt267(player bigint,paid_until bigint)')
@@ -111,6 +112,15 @@ class Offline(unittest.TestCase):
         return self.client.post('/api/stripe/webhook',content=body,headers={'Stripe-Signature':'t='+now+',v1='+(sig if valid else 'bad')})
     def buy(self,p=6,plan='monthly'):
         r=self.checkout(p,plan);r.raise_for_status();return r.json()['url'].split('/')[-1]
+    def test_beta_tester_blocks_new_checkout(self):
+        with DB(self.path) as c:
+            c.execute("UPDATE arrow_vip_control269 SET mode='public' WHERE singleton=1")
+            c.execute("INSERT INTO arrow_beta272 VALUES (7)")
+        self.assertFalse(self.status(7)['checkout_available'])
+        self.assertEqual(self.checkout(7).status_code,403)
+        self.assertEqual(self.stripe.posts,0)
+        with DB(self.path) as c:c.execute("DELETE FROM arrow_beta272 WHERE player=7")
+        self.assertTrue(self.status(7)['checkout_available'])
     def test_admin_activation(self):
         import vipadmin269 as adm
         from fastapi import HTTPException
