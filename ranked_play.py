@@ -379,12 +379,12 @@ class RankBoard:
 
     def public(self, now):
         return dict(hero=self.hero,xp=self.xp,name=self.name,skin232=getattr(self,'skin232',None), alive=sorted(self.alive), left=len(self.alive),
-                    lives=self.lives, recovery=max(0,self.recover_until-now), recoveries=self.recoveries, shield=sum(self.shields), immune=self.immune_until > now)
+                    lives=self.lives, recovery=max(0,self.recover_until-now), recoveries=self.recoveries, shield=sum(self.shields), immune=self.immune_until > now, immuneMs266=max(0,self.immune_until-now)*1000)
 
     def snapshot(self, now, notice='', hints=()):
         self.red.intersection_update(self.alive)
         red = sorted(self.red)
-        return dict(self.public(now), type='rank_state', nova_battery247={'charge': self.nova_charge247, 'required': self.nova_threshold247()} if self.hero == 5 else None, shadow_charge234=self.shadow_charge234, void_charges237=self.void_charges237, combo234=self.combo234.summary(), vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
+        return dict(self.public(now), type='rank_state', soul266=dict(left=self.soul,escapes=self.escapes) if self.hero==3 else None, nova_battery247={'charge': self.nova_charge247, 'required': self.nova_threshold247()} if self.hero == 5 else None, shadow_charge234=self.shadow_charge234, void_charges237=self.void_charges237, combo234=self.combo234.summary(), vision=sorted(self.vision & self.alive), used=self.used[:], red=red, pending=self.pending,
                     shield_sources=self.shields[:], frost_links=[[a,b] for a,b in self.frost_links.items() if a<b], frozen=sorted(self.frozen & self.alive) if self.hero == 7 or self.ice_until > now else [],
                     permanent_hints=sorted(self.permanent_hints & self.alive), second_chance_remaining=max(0,1+self.bonus(0)-self.second_chance) if self.hero == 7 else 0,
                     ice=max(0, self.ice_until-now), bypass=max(0, self.pass_until-now),

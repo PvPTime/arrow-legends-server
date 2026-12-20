@@ -81,6 +81,10 @@ def migrate(c):
                     hero=hero, free=True, rarity='Legendary', gold=1, published=True, featured=True)
         c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s) ON CONFLICT DO NOTHING',
                   (key, Jsonb(skin.model_dump(mode='json'))))
+    for i,name in enumerate(('Royal Crown','Phoenix Flame','Frost Sovereign','Galaxy Core','Emerald Serpent','World Tree','Celestial Wings','Dragon Fury','Ocean Lord','Chronos Frame','Arcane Sigil','Eternal Ankh')):
+        border = Item(name=name, category='Profile frames', rarity='Common', free=True, gold=1, published=True)
+        c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s) ON CONFLICT DO NOTHING',
+                  (f'border266_{i}', Jsonb(border.model_dump(mode='json'))))
     for id, name, category, gold, _ in LEGACY:
         details = Item(name=name, category=category, gold=gold, gems=gold * 5, published=True, featured=True)
         c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s) ON CONFLICT DO NOTHING',
@@ -120,6 +124,8 @@ def card(id, details, now):
                   asset=next((row[4] for row in LEGACY if row[0] == id), None),
                   gold_now=None if item.free else max(1, (item.gold * (100 - discount) + 99) // 100),
                   gems_now=max(1, (item.gems * (100 - discount) + 99) // 100) if item.gems and not item.free else None)
+    if id in {f'border266_{i}' for i in range(12)}:
+        result['asset']='v266/b'+id.split('_')[1]+'.webp'
     if id in SKINS262 and item.hero == SKINS262[id][0]:
         result['asset'] = 'skins/'+id+'.webp'
     if result['hero'] is None:
@@ -152,7 +158,7 @@ def buy(c, player, id, currency, expected=None):
     item = card(id, row[0], datetime.now(timezone.utc)) if row else None
     if c.execute('SELECT 1 FROM arrow_owned157 WHERE player=%s AND item=%s', (player, id)).fetchone():
         raise HTTPException(409, 'Already owned')
-    if not item or not visible259(c,item['category']) or item['slot']=='title' or not item['available'] or (not item['free'] and item[currency + '_now'] is None):
+    if not item or not visible259(c,item['category']) or item['slot'] in ('title','picture') or not item['available'] or (not item['free'] and item[currency + '_now'] is None):
         raise HTTPException(400, 'Item or currency unavailable')
     if item['free']:
         if expected not in (None,0):

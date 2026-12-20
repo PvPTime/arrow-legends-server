@@ -95,7 +95,8 @@ def install(app, lookup, is_blocked):
                 prestige203.apply(connection,target,stats)
                 rank = connection.execute('SELECT rating FROM arrow_rank157 WHERE player=%s AND season=%s', (target, season())).fetchone()
                 from skins232 import public
-                return dict(skins=public(connection,target),player=str(target), name=name[0] if name else f'Player #{target}', hero=settings.hero,
+                avatar266 = connection.execute('SELECT picture FROM arrow_avatars WHERE player=%s',(target,)).fetchone()
+                return dict(photo=avatar266[0] if avatar266 else None, skins=public(connection,target),player=str(target), name=name[0] if name else f'Player #{target}', hero=settings.hero,
                             equipped=settings.equipped, cosmetics=[item for item in catalogue(connection, target) if item['id'] in settings.equipped.values()], level=stats['level'], xp=stats['xp'], prestige=stats.get('prestige',False), wins=stats['wins'], rating=rank[0] if rank else 1000)
 
             ensure(connection, player)
