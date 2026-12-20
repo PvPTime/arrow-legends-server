@@ -29,6 +29,10 @@ class DB:
         self.c.create_function('now',0,lambda:time.strftime('%Y-%m-%dT%H:%M:%S'))
     def execute(self,sql,args=()):
         if 'pg_advisory_xact_lock' in sql:return
+        if 'ADD COLUMN IF NOT EXISTS event_type' in sql:
+            if not any(r['name']=='event_type' for r in self.c.execute('PRAGMA table_info(arrow_vip_event268)')):
+                self.c.execute('ALTER TABLE arrow_vip_event268 ADD COLUMN event_type text')
+            return
         sql=sql.replace('%s','?').replace('DEFAULT now()','DEFAULT CURRENT_TIMESTAMP')
         if ';' in sql:return self.c.executescript(sql)
         return self.c.execute(sql,args)
@@ -86,6 +90,9 @@ class Offline(unittest.TestCase):
             c.execute('CREATE TABLE arrow_guest_accounts(player_id bigint PRIMARY KEY,google_sub text)')
             for p,s in [(6,'owner'),(7,'other'),(8,None)]:c.execute('INSERT INTO arrow_guest_accounts VALUES (%s,%s)',(p,s))
             vip.migrate(c)
+            vip.migrate(c)
+            self.assertEqual(vip.stored_mode(c),'closed')
+            c.execute("UPDATE arrow_vip_control269 SET mode='owner' WHERE singleton=1")
             c.execute('CREATE TABLE arrow_vip_attempt267(player bigint,paid_until bigint)')
             c.execute('INSERT INTO arrow_vip_attempt267 VALUES (6,9999999999)')
         self.stripe=Stripe()
@@ -104,6 +111,43 @@ class Offline(unittest.TestCase):
         return self.client.post('/api/stripe/webhook',content=body,headers={'Stripe-Signature':'t='+now+',v1='+(sig if valid else 'bad')})
     def buy(self,p=6,plan='monthly'):
         r=self.checkout(p,plan);r.raise_for_status();return r.json()['url'].split('/')[-1]
+    def test_admin_activation(self):
+        import vipadmin269 as adm
+        from fastapi import HTTPException
+        def auth(c,token):
+            if token not in ('6','7'):raise HTTPException(401,'Sign in')
+            return int(token)
+        entries=[{'id':'we_fixture','url':adm.WEBHOOK,'livemode':True,'status':'enabled','enabled_events':sorted(vip.EVENTS)}]
+        def provider(method,path,data=None,idem=None):
+            if path=='webhook_endpoints':return {'has_more':False,'data':entries}
+            return self.stripe.call(method,path,data,idem)
+        audit=[]
+        app=FastAPI();adm.install(app,lambda:DB(self.path),auth,lambda c,actor,action,*details:audit.append((actor,action,details)))
+        client=TestClient(app)
+        def mode(m='public',token='6',**fields):
+            with DB(self.path) as c:revision=c.execute('SELECT revision FROM arrow_vip_control269').fetchone()['revision']
+            return client.post('/admin/api/vip269/mode',cookies={'arrow_admin187':token},json={'mode':m,'expected_revision':revision,**fields})
+        good=dict(confirmation='ENABLE PUBLIC CHECKOUT',account_ready=True,policies_ready=True,webhook_ready=True)
+        with patch.object(vip,'stripe',provider):
+            self.assertEqual(mode(token='7',**good).status_code,403)
+            self.assertEqual(mode(token='').status_code,401)
+            self.assertEqual(mode().status_code,400)
+            self.assertEqual(mode('closed').status_code,200)
+            self.assertEqual(self.checkout().status_code,403)
+            self.assertEqual(mode(**good).status_code,200)
+            self.assertEqual(mode(**good,expected_revision=0).status_code,409)
+            self.assertTrue(self.status(7)['checkout_available'])
+            self.assertFalse(self.status(8)['checkout_available'])
+            with patch.dict(os.environ,{'HOTEM_VIP_EMERGENCY_CLOSE':'1'}):
+                self.assertEqual(mode(**good).status_code,409)
+                self.assertFalse(self.status(7)['checkout_available'])
+            entries[0]['enabled_events']=['invoice.paid']
+            self.assertEqual(mode(**good).status_code,409)
+            self.assertEqual(mode('closed').status_code,200)
+            self.assertFalse(self.status()['checkout_available'])
+            self.assertEqual(self.stripe.posts,0)
+        self.assertEqual(len(audit),3)
+
     def test_gate_and_prices(self):
         self.assertFalse(self.status()['active'])
         self.assertEqual(self.status()['founding_left'],100)
@@ -111,11 +155,11 @@ class Offline(unittest.TestCase):
         self.assertEqual(self.post('checkout',plan='monthly').status_code,422)
         self.assertEqual(self.checkout(7).status_code,403)
         self.assertEqual(self.checkout(8).status_code,403)
-        with patch.dict(os.environ,{'HOTEM_VIP_CHECKOUT':'closed'}):self.assertEqual(self.checkout().status_code,403)
+        with patch.dict(os.environ,{'HOTEM_VIP_EMERGENCY_CLOSE':'1'}):self.assertEqual(self.checkout().status_code,403)
         with patch.dict(os.environ,{'STRIPE_SECRET_KEY':'rk_test_fixture'}):self.assertEqual(self.checkout().status_code,403)
-        with patch.dict(os.environ,{'HOTEM_VIP_CHECKOUT':'public'}):
-            self.buy(7)
-            self.assertEqual(self.checkout(8).status_code,403)
+        with DB(self.path) as c:c.execute("UPDATE arrow_vip_control269 SET mode='public' WHERE singleton=1")
+        self.buy(7)
+        self.assertEqual(self.checkout(8).status_code,403)
         self.assertEqual(self.client.post('/vip267/checkout',json={'token':'6','plan':'monthly'}).status_code,404)
     def test_lifecycle(self):
         sid=self.buy(plan='founding');self.assertEqual(self.buy(plan='founding'),sid);self.assertEqual(self.stripe.posts,1)
