@@ -276,8 +276,8 @@ def install(app,lookup):
             linked,photo,name=c.execute('''SELECT google_sub IS NOT NULL,picture,nickname FROM arrow_guest_accounts
                 LEFT JOIN arrow_avatars ON player_id=arrow_avatars.player
                 LEFT JOIN arrow_nicknames ON player_id=arrow_nicknames.player WHERE player_id=%s''',(p,)).fetchone()
-            import vip267
-            data=dict(linked=linked,season=season(),photo=photo,name=name,vip_test_until=vip267.access_until(c,p))
+            import vip268
+            data=dict(linked=linked,season=season(),photo=photo,name=name,vip_live_until=vip268.access_until(c,p))
             for mode in ('Solo','Team'):
                 data[mode]=eternal259.standings(c,p,mode)
             data['eternal']=True
