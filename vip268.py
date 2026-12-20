@@ -101,6 +101,8 @@ def launch_mode(c):
 
 def checkout_allowed(c, player):
     if not config():return False
+    from security272 import is_tester
+    if is_tester(c,player):return False
     mode=launch_mode(c)
     return (mode=='owner' and owner(c,player)) or (mode=='public' and linked(c,player))
 

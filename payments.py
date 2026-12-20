@@ -96,6 +96,8 @@ def allowed(c,player):
     # Shared owner/link checks, not shared billing state or keys.
     from vip268 import owner,linked
     if not config() or emergency_closed() or not player:return False
+    from security272 import is_tester
+    if is_tester(c,player):return False
     mode=state(c)['mode']
     return (mode=='owner' and owner(c,player)) or (mode=='public' and linked(c,player))
 

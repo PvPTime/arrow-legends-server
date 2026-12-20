@@ -1,3 +1,4 @@
+import security272
 import combo234
 """One event loop per arena, as with the existing private rooms."""
 import mastery202
@@ -163,13 +164,29 @@ def install(app,lookup,party,compatible):
             if not mate:singles.append(p)
             elif p<mate and mate in queue and queue[mate][2]==p:pairs.append((p,mate))
         def choose():
+            # Avoid repeating the same database-backed block check for each
+            # four-player combination. Bound work even if many players block each other.
+            pairs_checked={}
+            deadline=clock()+2
+            def compatible_once(x,y):
+                key=tuple(sorted((x,y)))
+                if key not in pairs_checked:
+                    if len(pairs_checked)>=64 or clock()>deadline:raise TimeoutError()
+                    pairs_checked[key]=compatible(x,y)
+                return pairs_checked[key]
+            try:return choose_group(compatible_once,deadline)
+            except TimeoutError:
+                security272.record('match_search_limited')
+                return None
+        def choose_group(compatible_once,deadline):
             for a,b in combinations(pairs,2):
-                if all(compatible(x,y) for x,y in combinations(a+b,2)):return a+b
+                if all(compatible_once(x,y) for x,y in combinations(a+b,2)):return a+b
             for a in pairs:
                 for b in combinations(singles,2):
-                    if all(compatible(x,y) for x,y in combinations(a+b,2)):return a+b
+                    if all(compatible_once(x,y) for x,y in combinations(a+b,2)):return a+b
             for four in combinations(singles,4):
-                if all(compatible(x,y) for x,y in combinations(four,2)):return four
+                if clock()>deadline:raise TimeoutError()
+                if all(compatible_once(x,y) for x,y in combinations(four,2)):return four
         group=await asyncio.to_thread(choose)
         if not group:return
         accounts=await asyncio.to_thread(mastery202.read,group)
@@ -203,6 +220,7 @@ def install(app,lookup,party,compatible):
                             await r.status()
                         else:error='Already connected'
                 elif m.get('resume'):error='Match unavailable'
+                elif len(queue)>=40: error='Matchmaking is busy. Try again shortly'
                 elif p in queue or type(hero)!=int or not 0<=hero<10:error='Invalid hero or already searching'
                 else:
                     mates=(await asyncio.to_thread(party,p))-{p} if m.get('party') else set()

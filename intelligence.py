@@ -51,7 +51,10 @@ class MeasuredBoard(RankBoard):
             self.stats['comebacks']+=1
 
     def move(self,m,now):
-        if type(m.get('seq')) is not int or m['seq']!=self.sequence+1:return None
+        if type(m.get('seq')) is not int or m['seq']!=self.sequence+1:
+            from security272 import record
+            record('invalid_rank_move')
+            return None
         active=self.pending
         old=self.alive.copy()
         before=set(self.safe(now))
@@ -297,15 +300,17 @@ def install(app,lookup):
                 FROM arrow_performance189 WHERE player=%s) h WHERE n<=200 ORDER BY played DESC,id DESC""",(p,)).fetchall()
             return data
 
+from typing import Annotated, Literal
+
 class Practice(BaseModel):
     token:str=Field(max_length=64)
     mode:str=Field(pattern='^(Battle AI|Unranked)$')
     hero:int=Field(strict=True,ge=0,le=9)
     board:dict
-    ticket:str=Field(default='',max_length=48)
-    moves:list[tuple[int,str,int]]=Field(default_factory=list,max_length=500)
-    won:bool=False
-    track_combo234:bool=False
+    ticket:str=Field(default='',pattern=r'^(?:[0-9a-f]{40})?$')
+    moves:list[tuple[Annotated[int,Field(strict=True,ge=0,le=3604000)],Literal['arrow','skill','cancel','shadow_drag','void_drag','nova_refresh'],Annotated[int,Field(strict=True,ge=0,le=500)]]]=Field(default_factory=list,max_length=500)
+    won:bool=Field(default=False,strict=True)
+    track_combo234:bool=Field(default=False,strict=True)
 
 def practice(app,lookup):
     import hashlib,json,secrets
@@ -358,7 +363,7 @@ def practice(app,lookup):
             b.last_input=0
             prev=0
             for seq,(ms,action,value) in enumerate(q.moves,1):
-                if not prev<=ms<=float(row[0])*1000+4000:raise HTTPException(422)
+                if not prev<=ms<=float(row[0])*1000+4000 or (action in ('skill','nova_refresh') and value>3) or (action in ('arrow','shadow_drag','void_drag') and value>=len(b.paths)):raise HTTPException(422)
                 prev=ms
                 b.move(dict(seq=seq,action=action,value=value),ms/1000)
             competitive_ai = q.mode == 'Battle AI' and q.track_combo234

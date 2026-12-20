@@ -1,3 +1,4 @@
+import security272
 import combo234
 import vip268
 import intelligence, team189, mastery202
@@ -19,7 +20,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V271 ready'}
+def health(): return {'status':'HOTEM: Arrows V272 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -74,10 +75,11 @@ async def socket(ws:WebSocket):
     await ws.accept(); room=None; role=None; code=None
     try:
         while True:
-            raw=await ws.receive_text()
+            raw=await asyncio.wait_for(ws.receive_text(), timeout=600 if room is not None or ws in queue or ws in assignments else 60)
             if len(raw)>(4096 if room and room.get('auto') else 2000000): await ws.close(1009); break
             try: m=json.loads(raw); t=m.get('type')
-            except (ValueError,AttributeError): continue
+            except (ValueError,AttributeError,RecursionError):
+                security272.record("invalid_game_message"); continue
             if room is None and ws in assignments:
                 code,room,role=assignments[ws]
             if t=='cancel':
@@ -86,9 +88,9 @@ async def socket(ws:WebSocket):
             if room is None:
                 if t=='find':
                     if ws in queue: continue
-                    player=await run_in_threadpool(lookup_player,m.get('token'),True)
+                    player=await run_in_threadpool(lookup_play,m.get('token'),True)
                     if not player:
-                        await ws.send_json({'type':'error','message':'Link your Google account to play HOTEM League'});continue
+                        await ws.send_json({'type':'error','message':'Link Google and check online beta access to play HOTEM League'});continue
                     if m.get('rank_protocol') != 187:
                         await ws.send_json({'type':'error','message':'Refresh HOTEM: Arrows to play verified HOTEM League'});continue
                     hero=m.get('hero')
@@ -100,6 +102,8 @@ async def socket(ws:WebSocket):
                     if any(v[0] == player for v in queue.values()) or any(player in r.get('players', []) for r in rooms.values()):
                         await ws.send_json({'type':'error','message':'Account already searching or playing'});continue
                     if peer is None or peer not in queue:
+                        if len(queue)>=128:
+                            await ws.send_json({'type':'error','message':'Matchmaking is busy. Try again shortly'});continue
                         queue[ws]=(player,hero,False);await ws.send_json({'type':'searching'});continue
                     pid,ph,pa=queue.pop(peer)
                     code=str(secrets.randbelow(900000)+100000)
@@ -115,11 +119,14 @@ async def socket(ws:WebSocket):
                     continue
                 if ws in queue: continue
                 if t=='create' and len(rooms)<1000:
+                    player=await run_in_threadpool(lookup_play,m.get('token'))
+                    if not player:
+                        await ws.send_json({'type':'error','message':'Connect your HOTEM account and check beta access'});continue
                     code=str(secrets.randbelow(900000)+100000)
                     while code in rooms: code=str(secrets.randbelow(900000)+100000)
-                    room={'host':ws,'guest':None,'phase':'waiting','players':[await run_in_threadpool(lookup_player,m.get('token')),None]};rooms[code]=room;role='host';await ws.send_json({'type':'room','code':code})
+                    room={'host':ws,'guest':None,'phase':'waiting','players':[player,None]};rooms[code]=room;role='host';await ws.send_json({'type':'room','code':code})
                 elif t=='join' and isinstance(m.get('code'),str) and m['code'] in rooms and rooms[m['code']]['guest'] is None and rooms[m['code']]['phase']=='waiting':
-                    code=m['code'];room=rooms[code];pid=await run_in_threadpool(lookup_player,m.get('token'))
+                    code=m['code'];room=rooms[code];pid=await run_in_threadpool(lookup_play,m.get('token'))
                     if not pid or not room['players'][0] or not await run_in_threadpool(can_pair,pid,room['players'][0]) or room['guest'] is not None or rooms.get(code) is not room:
                         room=None;await ws.send_json({'type':'error','message':'Room unavailable'});continue
                     room['players'][1]=pid;room['guest']=ws;role='guest';room['phase']='paired';await ws.send_json({'type':'room','code':code});await room['host'].send_json({'type':'paired'});await ws.send_json({'type':'paired'})
@@ -135,6 +142,12 @@ async def socket(ws:WebSocket):
                 if len(room['accept'])==2 and room['phase']=='accepting':
                     await prepare_rank_round(room)
             elif t=='start' and not room.get('auto') and role=='host' and phase=='paired' and isinstance(m.get('puzzle'),dict) and type(m.get('level')) is int and 1<=m['level']<=5000 and isinstance(m['puzzle'].get('paths'),list) and len(m['puzzle']['paths'])==100:
+                try:
+                    from team import parse_puzzle
+                    await run_in_threadpool(parse_puzzle,m['puzzle'],100)
+                except (ValueError,TypeError):
+                    security272.record('invalid_game_message')
+                    await ws.send_json({'type':'error','message':'Invalid friendly puzzle'});continue
                 room['phase']='preparing';room['level']=m['level'];await other.send_json(m)
             elif t=='prepared' and role=='guest' and phase=='preparing':
                 room['phase']='ready';room['ready']=set();room['deadline']=time.time()+30
@@ -216,7 +229,7 @@ async def socket(ws:WebSocket):
                     event={'type':'replay_go','seed':secrets.randbelow(100000)+1}
                     await room['host'].send_json(event);await room['guest'].send_json(event)
                 else: await ws.send_json({'type':'replay_wait'})
-    except (WebSocketDisconnect,RuntimeError): pass
+    except (WebSocketDisconnect,RuntimeError,asyncio.TimeoutError,ValueError,RecursionError): pass
     finally:
         queue.pop(ws,None)
         assigned=assignments.pop(ws,None)
@@ -238,9 +251,18 @@ async def socket(ws:WebSocket):
 import os, hashlib, re
 import psycopg
 from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+app.add_middleware(security272.SecurityMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=['https://spring-queen-3987.kgilaitis.workers.dev'], allow_methods=['POST','GET'], allow_headers=['Content-Type'])
+@app.exception_handler(RequestValidationError)
+async def invalid_payload272(request, exc):
+    # Do not echo authentication tokens, checkout acknowledgements or supplied values.
+    security272.record('invalid_http_request')
+    return JSONResponse(status_code=422,content={'detail':'Invalid request data'},headers={'Cache-Control':'no-store'})
+
 def ensure_accounts(conn):
     # Serialize schema migration and credential registration across workers.
     conn.execute('SELECT pg_advisory_xact_lock(124122)')
@@ -283,13 +305,16 @@ async def accept_timeout(code,room):
             try: await peer.send_json({'type':'error','message':'Acceptance expired' if role in room['accept'] else 'You did not accept in time'});await peer.close()
             except Exception: pass
 
-def lookup_player(token, linked=False):
+def lookup_player(token, linked=False, play=False):
     if not isinstance(token,str) or not re.fullmatch(r'[0-9a-f]{64}',token): return None
     try:
         with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as conn:
             row=find_account(conn,hashlib.sha256(token.encode()).hexdigest())
-            return str(row[0]) if row and (not linked or row[1]) else None
+            return str(row[0]) if row and (not linked or row[1]) and (not play or security272.play_allowed(conn,row[0])) else None
     except Exception: return None
+
+def lookup_play(token, linked=False):
+    return lookup_player(token,linked,play=True)
 
 @app.get('/account/config')
 def config(): return {'google_client_id':os.getenv('GOOGLE_CLIENT_ID','')}
@@ -508,7 +533,7 @@ def team_party_players(player):
         return set()
 
 
-install_team_routes(app, lookup_player, can_pair, match_names154, team_party_players)
+install_team_routes(app, lookup_play, can_pair, match_names154, team_party_players)
 
 install_ranked(app,lookup_player)
 
@@ -522,6 +547,7 @@ def migrate187():
         return
     with psycopg.connect(os.environ['DATABASE_URL'], connect_timeout=10) as conn:
         ensure_accounts(conn)
+        security272.migrate(conn)
         social_schema(conn)
         ranked_schema(conn)
         migrate_royal(conn)
@@ -531,14 +557,15 @@ def migrate187():
         migrate_gold(conn)
 
 install_admin(app)
+security272.install(app, lookup_player)
 install_payments(app, lookup_player)
 vip268.install(app, lookup_player)
 intelligence.install(app, lookup_player)
-team189.install(app, lookup_player, team_party_players, can_pair)
-intelligence.practice(app,lookup_player)
+team189.install(app, lookup_play, team_party_players, can_pair)
+intelligence.practice(app,lookup_play)
 
 import coop203
-coop203.install(app,lookup_player,can_pair)
+coop203.install(app,lookup_play,can_pair)
 
 mastery202.install_build217(app,lookup_player)
 

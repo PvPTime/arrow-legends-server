@@ -337,8 +337,11 @@ class RankBoard:
 
     def _apply_move(self, message, now):
         seq = message.get('seq')
-        if type(seq) is not int or seq != self.sequence + 1 or not self.alive or not self.lives:
+        if type(seq) is not int or seq != self.sequence + 1:
+            from security272 import record
+            record("invalid_rank_move")
             return None
+        if not self.alive or not self.lives:return None
         self.sequence = seq
         self.budget = min(8, self.budget + (now - self.last_input) * 12)
         self.last_input = now
@@ -346,6 +349,10 @@ class RankBoard:
             return 'Wait a moment before tapping again', []
         self.budget -= 1
         action, value = message.get('action'), message.get('value')
+        if not isinstance(action,str) or action not in ('cancel','arrow','skill','nova_refresh','void_drag','shadow_drag') or (action!='cancel' and type(value) is not int):
+            from security272 import record
+            record('invalid_rank_move')
+            return 'Move unavailable', []
         if action == 'cancel':
             self.pending = None
             return 'Targeting cancelled', []
