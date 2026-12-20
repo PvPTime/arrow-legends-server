@@ -79,7 +79,7 @@ def check_activation(body,diagnostics):
         return
     if vip.emergency_closed():
         raise HTTPException(409,'Emergency close is active in Render. Remove HOTEM_VIP_EMERGENCY_CLOSE to open purchases.')
-    if body.confirmation != ('ENABLE OWNER CHECKOUT' if body.mode=='owner' else 'ENABLE PUBLIC CHECKOUT'):
+    if body.confirmation.strip() != ('ENABLE OWNER CHECKOUT' if body.mode=='owner' else 'ENABLE PUBLIC CHECKOUT'):
         raise HTTPException(400,'Enter the exact confirmation phrase')
     if not (body.account_ready and body.policies_ready and body.webhook_ready):
         raise HTTPException(400,'Confirm Stripe account, policies, and live webhook readiness')
