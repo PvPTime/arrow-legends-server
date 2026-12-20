@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const statusLine = $('status');
 const view = $('view');
 const sections = ['Dashboard', 'Manage items', 'Deleted items', 'Add new item', 'Manage categories', 'Currency pricing', 'Discounts',
-    'Scheduled releases', 'Limited editions', 'Sales statistics', 'Player accounts', 'Game diagnostics', 'Activity history', 'Security settings'];
+    'Scheduled releases', 'Limited editions', 'Sales statistics', 'VIP Management', 'Player accounts', 'Game diagnostics', 'Activity history', 'Security settings'];
 const game = 'https://spring-queen-3987.kgilaitis.workers.dev/';
 let objectUrl;
 function discardPreview() {
@@ -11,7 +11,7 @@ function discardPreview() {
     objectUrl = undefined;
 }
 const shortcuts260 = new Map([
-    ['marketplace','Manage items'],['players','Player accounts'],['sales','Sales statistics'],
+    ['marketplace','Manage items'],['vip','VIP Management'],['players','Player accounts'],['sales','Sales statistics'],
     ['diagnostics','Game diagnostics'],['activity','Activity history'],['dashboard','Dashboard']
 ]);
 const pendingSection260 = 'hotemAdminNavigation260';
@@ -257,6 +257,7 @@ async function show(section, cursor, playerFilter = '') {
     view.replaceChildren();
     node(view, 'h2', section);
     if (section === 'Add new item') return editor();
+    if (section === 'VIP Management') return vipManager269(request);
     if (section === 'Security settings') {
         node(view, 'p', 'Signed in as Player #' + context.player + '. Sessions expire after 15 minutes of inactivity or 8 hours total.');
         node(view, 'p', 'Administrator access is controlled by Google account identities in the server configuration. Player #6 has the in-game owner shortcut only when its linked Google identity is allowlisted.');
@@ -365,6 +366,10 @@ async function open() {
     context = await api('items', undefined, undefined, true);
     $('login').hidden = true;
     $('workspace').hidden = false;
+    if(String(context.player)!=='6'){
+        for(const button of $('navigation').children)if(button.textContent==='VIP Management')button.hidden=true;
+        if(selected==='VIP Management')selected='Dashboard';
+    }else for(const button of $('navigation').children)if(button.textContent==='VIP Management')button.hidden=false;
     try { sessionStorage.removeItem(pendingSection260); } catch {}
     await show(selected);
 }
@@ -372,3 +377,137 @@ async function open() {
 $('signIn').onclick = () => { try { sessionStorage.setItem(pendingSection260,selected); } catch {} window.location.assign('/admin/oauth/start'); };
 for (const section of sections) action($('navigation'), section, () => show(section));
 open().catch(() => signedOut());
+
+async function vipManager269(request) {
+    const data=await api('vip269');
+    if(request!==generation)return;
+    const summary=data.summary, pound=p=>new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(p/100);
+    const date=seconds=>seconds?new Date(seconds*1000).toLocaleString('en-GB'):'—';
+    const instant=value=>value?new Date(value).toLocaleString('en-GB'):'—';
+    const planName=p=>({founding:'Founding VIP',monthly:'Monthly VIP',quarterly:'Quarterly VIP',annual:'Annual VIP'})[p]||p;
+    function link(parent,label,url){
+        const a=node(parent,'a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.className='vipLink269';return a;
+    }
+    node(view,'p','LIVE · Real-money subscriptions only. Sandbox memberships are excluded.');
+    const metrics=node(view,'div');metrics.className='cards vipMetrics269';
+    for(const [label,value] of [
+        ['Active memberships',summary.active],['Founding places remaining',Math.max(0,100-summary.founding)+'/100'],
+        ['Pending checkouts',summary.pending],['Paid invoices · all time',summary.paid],
+        ['Gross invoiced · all time',pound(summary.pence)]
+    ]){
+        const card=node(metrics,'article');node(card,'h3',label);node(card,'strong',value);
+    }
+    node(view,'p','Gross invoiced is before refunds, fees and settlement adjustments; it is not your payout.');
+    const control=node(view,'article');node(control,'h3','Checkout availability');
+    const modes={closed:'Closed to new purchases',owner:'Owner only · real money',public:'Public · Google-linked players'};
+    const current=node(control,'p',modes[summary.checkout_mode]);current.className='vipMode269 '+summary.checkout_mode;
+    if(data.emergency_closed)node(control,'p','Emergency close is active in Render. The saved mode is '+modes[data.stored_mode]+'.');
+    if(!summary.configured)node(control,'p','Live Stripe keys are not configured. New checkout is blocked regardless of the saved mode.');
+    node(control,'p','Last saved: '+instant(data.changed)+'. Closing checkout does not cancel paid memberships, renewals or Checkout links already issued by Stripe.');
+    let chosen='closed';
+    const mode=node(control,'select');mode.setAttribute('aria-label','New checkout availability');
+    for(const [value,name] of Object.entries(modes))mode.add(new Option(name,value));
+    mode.value='closed';
+    const confirmations=node(control,'div');confirmations.hidden=true;
+    const checkbox=label=>{
+        const wrap=node(confirmations,'label');wrap.className='vipCheck269';
+        const input=node(wrap,'input');input.type='checkbox';node(wrap,'span',label);return input;
+    };
+    const account=checkbox('Stripe live account and Managed Payments are enabled and ready to accept real payments.');
+    const policies=checkbox('I reviewed the public HOTEM legal and support pages, billing and cancellation terms, and live customer portal.');
+    const webhook=checkbox('I confirmed the live snapshot webhook and matching signing secret in Render, with all required events.');
+    const label=node(confirmations,'label');
+    const phraseLabel=node(label,'span','Confirmation phrase');
+    const phrase=node(label,'input');phrase.type='text';phrase.autocomplete='off';phrase.maxLength=40;
+    const apply=node(control,'button','Close new checkout');apply.type='button';apply.className='danger';
+    mode.onchange=()=>{
+        chosen=mode.value;confirmations.hidden=chosen==='closed';
+        phrase.value='';account.checked=policies.checked=webhook.checked=false;
+        phrase.placeholder=chosen==='owner'?'ENABLE OWNER CHECKOUT':'ENABLE PUBLIC CHECKOUT';
+        phraseLabel.textContent='Type '+phrase.placeholder+' to confirm';
+        apply.textContent=chosen==='closed'?'Close new checkout':chosen==='owner'?'Enable owner checkout':'Open public checkout';
+    };
+    apply.onclick=async ()=>{
+        if(chosen==='closed'&&!confirm('Stop creating new VIP checkouts? Existing Stripe checkout links and subscriptions are not canceled.'))return;
+        if(chosen!=='closed'&&(!account.checked||!policies.checked||!webhook.checked||phrase.value!==phrase.placeholder)){
+            statusLine.textContent='Complete all readiness confirmations and enter the exact displayed phrase.';return;
+        }
+        apply.disabled=true;statusLine.textContent='Saving checkout availability…';
+        try{
+            await api('vip269/mode',{mode:chosen,expected_revision:data.revision,confirmation:phrase.value,account_ready:account.checked,policies_ready:policies.checked,webhook_ready:webhook.checked});
+            if(request===generation){await show('VIP Management');statusLine.textContent='Checkout availability saved.';}
+        }catch(e){statusLine.textContent=e.message;}finally{apply.disabled=false;}
+    };
+    const diagnostic=node(view,'article');node(diagnostic,'h3','Stripe live diagnostics');
+    node(diagnostic,'p',summary.configured?'Live key and signing-secret formats present. Provider checks are not yet run.':'Live billing configuration missing or invalid.');
+    const diagResults=node(diagnostic,'div');
+    action(diagnostic,'Verify live Stripe prices & webhook',async()=>{
+        diagResults.replaceChildren();node(diagResults,'p','Checking Stripe…');
+        try{
+            const d=await api('vip269/diagnostics');
+            if(request!==generation)return;
+            diagResults.replaceChildren();
+            node(diagResults,'p','Checked: '+date(d.checked_at));
+            node(diagResults,'p','Live API key format: '+(d.key_live?'Present':'Missing or not live')+' · Webhook signing secret format: '+(d.secret_present?'Present':'Missing'));
+            for(const p of d.prices){
+                const line=node(diagResults,'div');line.className='vipResult269';
+                node(line,'strong',planName(p.plan)+' · '+pound(p.amount)+' / '+(p.interval_count===1?'':p.interval_count+' ')+p.interval);
+                const detail=node(line,'p',(p.ok?'PASS — ':'NOT VERIFIED — ')+p.detail);detail.className=p.ok?'vipPass269':'vipWarn269';
+            }
+            node(diagResults,'p','Webhook endpoint: '+d.webhook.detail);
+            if(d.webhook.missing?.length)node(diagResults,'p','Missing required events: '+d.webhook.missing.join(', '));
+            if(d.prices_ok)node(diagResults,'p','All four live prices passed. Account activation, signing-secret match and payment success are separate checks.');
+        }catch(e){diagResults.replaceChildren();node(diagResults,'p',e.message);}
+    });
+    node(diagnostic,'p','Webhook URL: '+data.webhook_url);
+    node(diagnostic,'p','Accepted signed live events: '+data.event_count+' · Latest: '+instant(data.last_event));
+    if(data.event_types.length)node(diagnostic,'p',data.event_types.map(([t,n])=>t+' × '+n).join(' · '));
+    const required=node(diagnostic,'details');node(required,'summary','Required Stripe webhook events');
+    const list=node(required,'ul');data.expected_events.forEach(t=>node(list,'li',t));
+    const links=node(diagnostic,'div');links.className='actions';
+    link(links,'Open Stripe Workbench','https://dashboard.stripe.com/workbench/webhooks');
+    link(links,'Open Stripe Dashboard','https://dashboard.stripe.com/');
+    const records=node(view,'article');node(records,'h3','Subscriptions & payment history');
+    node(records,'p','Records from HOTEM’s verified live billing ledger. Open a Stripe invoice to handle eligible refunds or credit notes; HOTEM does not issue refunds directly.');
+    const tabs=node(records,'div');tabs.className='actions';
+    let record='subscriptions',page=0,serial=0;
+    const filter=node(records,'form');filter.className='playerSearch260';
+    const playerLabel=node(filter,'label','Player ID (optional)');const player=node(playerLabel,'input');player.type='text';player.inputMode='numeric';player.pattern='[1-9][0-9]{0,18}';
+    const submit=node(filter,'button','Search');submit.type='submit';
+    const content=node(records,'div');
+    async function load(){
+        const n=++serial;content.replaceChildren();node(content,'p','Loading records…');
+        const params=new URLSearchParams({page:String(page),record});if(player.value.trim())params.set('player',player.value.trim());
+        try {
+            const response=await api('vip269/records?'+params);
+            if(request!==generation||n!==serial)return;
+            content.replaceChildren();
+            if(!response.rows.length)node(content,'p','No live '+(record==='subscriptions'?'subscription records':'paid invoices')+' found.');
+            for(const row of response.rows){
+                const item=node(content,'section');item.className='vipRecord269';
+                node(item,'h3','Player #'+row.player+' · '+planName(row.plan));
+                if(record==='subscriptions'){
+                    node(item,'p','Status: '+row.status+(row.cancel_at_end?' · Cancels at period end':'')+' · Paid through: '+date(row.paid_until));
+                    node(item,'p','Last updated: '+instant(row.updated));
+                    if(row.subscription_id)link(item,'Manage in Stripe','https://dashboard.stripe.com/subscriptions/'+encodeURIComponent(row.subscription_id));
+                }else{
+                    node(item,'p',pound(row.amount)+' · '+(row.credited?'Full credit recorded':'Paid · full credit not recorded')+' · Paid period ends: '+date(row.paid_until));
+                    node(item,'p','First recorded: '+instant(row.received));
+                    link(item,'Open invoice / refund in Stripe','https://dashboard.stripe.com/invoices/'+encodeURIComponent(row.id));
+                }
+                action(item,'Refresh from Stripe',async()=>{
+                    await api('vip269/reconcile',{attempt:record==='subscriptions'?row.id:row.attempt,invoice:record==='invoices'?row.id:null});
+                    if(request===generation)await show('VIP Management');
+                });
+            }
+            const pagination=node(content,'div');pagination.className='actions';
+            if(page>0)action(pagination,'Previous page',()=>{page--;return load();});
+            if(response.more)action(pagination,'Next page',()=>{page++;return load();});
+        }catch(e){if(request===generation&&n===serial){content.replaceChildren();node(content,'p',e.message);}}
+    }
+    action(tabs,'Subscribers',()=>{record='subscriptions';page=0;return load();});
+    action(tabs,'Paid invoices',()=>{record='invoices';page=0;return load();});
+    filter.onsubmit=e=>{e.preventDefault();page=0;load();};
+    action(filter,'Clear search',()=>{player.value='';page=0;return load();});
+    await load();
+}
