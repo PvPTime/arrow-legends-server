@@ -12,7 +12,7 @@ function discardPreview() {
 }
 const shortcuts260 = new Map([
     ['marketplace','Manage items'],['vip','VIP Management'],['gold','Gold Purchase Management'],['players','Player accounts'],['sales','Sales statistics'],
-    ['diagnostics','Game diagnostics'],['activity','Activity history'],['dashboard','Dashboard']
+    ['security','Security settings'],['diagnostics','Game diagnostics'],['activity','Activity history'],['dashboard','Dashboard']
 ]);
 const pendingSection260 = 'hotemAdminNavigation260';
 function storedSection260() {
@@ -263,6 +263,7 @@ async function show(section, cursor, playerFilter = '') {
         node(view, 'p', 'Signed in as Player #' + context.player + '. Sessions expire after 15 minutes of inactivity or 8 hours total.');
         node(view, 'p', 'Administrator access is controlled by Google account identities in the server configuration. Player #6 has the in-game owner shortcut only when its linked Google identity is allowlisted.');
         action(view, 'Sign out', async () => { await api('logout', {}); signedOut(); });
+        if(String(context.player)==='6') await securityManager272(request);
         return;
     }
     if (section === 'Game diagnostics') {
@@ -615,4 +616,50 @@ async function goldManager270(request) {
         }catch(e){if(n===serial){content.replaceChildren();node(content,'p',e.message);}}
     };
     filter.onsubmit=e=>{e.preventDefault();page=0;load();};load();
+}
+
+async function securityManager272(request) {
+    const data=await api('security272');
+    if(request!==generation)return;
+    const panel=node(view,'article');panel.className='card';
+    node(panel,'h3','Private online beta');
+    node(panel,'p',data.mode==='open'?'Online access: Open to existing eligible players':'Online access: Invite-only');
+    node(panel,'p','Invite-only restricts new online matches and verified practice submissions. Offline play, account access and existing billing remain available. Current matches are not interrupted.');
+    node(panel,'p','Marking a linked player as a tester blocks new real-money Gold and VIP checkouts for that player, even in Open mode. Existing Checkout links and recurring subscriptions are not cancelled. Tester progress remains on this server.');
+    const mode=node(panel,'select');for(const [v,t] of [['open','Open'],['invite_only','Invite-only']]){const o=node(mode,'option',t);o.value=v;}
+    mode.value=data.mode;mode.setAttribute('aria-label','Online access mode');
+    const phrase=node(panel,'input');phrase.placeholder='Type OPEN or INVITE ONLY';phrase.setAttribute('aria-label','Confirm access mode');
+    action(panel,'Save online access',async()=>{
+        const expected=mode.value==='open'?'OPEN':'INVITE ONLY';
+        if(phrase.value.trim()!==expected)throw Error('Type '+expected+' to confirm.');
+        if(mode.value==='invite_only'&&!confirm('Restrict new online play to the owner and invited players? Existing offline play and billing remain accessible.'))return;
+        await api('security272/mode',{mode:mode.value,confirmation:expected,expected_revision:data.revision});
+        if(request===generation)await show('Security settings');
+    });
+    node(panel,'h3','Invited testers ('+data.testers.length+')');
+    node(panel,'p','Ask testers to link Google and send you their in-game Player ID. Never ask for login credentials.');
+    const id=node(panel,'input');id.placeholder='Player ID';id.inputMode='numeric';id.setAttribute('aria-label','Tester Player ID');
+    action(panel,'Add tester',async()=>{
+        if(!/^[1-9][0-9]{0,18}$/.test(id.value.trim()))throw Error('Enter the numeric Player ID.');
+        await api('security272/tester',{player:id.value.trim(),enabled:true,expected_revision:data.revision});
+        if(request===generation)await show('Security settings');
+    });
+    for(const player of data.testers){
+        const row=node(panel,'div');row.className='toolbar';node(row,'span','Player #'+player);
+        action(row,'Remove',async()=>{
+            if(!confirm('Remove tester #'+player+'? Normal purchase eligibility will return; invite-only online access will end for new sessions.'))return;
+            await api('security272/tester',{player,enabled:false,expected_revision:data.revision});
+            if(request===generation)await show('Security settings');
+        });
+    }
+    const metrics=node(view,'article');node(metrics,'h3','Security diagnostics');
+    node(metrics,'p','Rejected requests since this server worker started. These are signals, not proof of cheating; no automated bans.');
+    for(const [key,label] of Object.entries({
+        http_rate_limited:'HTTP rate limits',credential_rate_limited:'Account request limits',
+        http_size_limited:'Oversized requests',invalid_http_request:'Invalid requests',
+        socket_rate_limited:'Connection rate limits',socket_capacity_limited:'Connection capacity limits',
+        socket_origin_rejected:'Disallowed browser origins',socket_message_rejected:'Invalid or oversized socket messages',invalid_game_message:'Invalid game messages',
+        invalid_rank_move:'Invalid or replayed ranked moves',match_search_limited:'Match search work limits'
+    }))node(metrics,'p',label+': '+(data.counters[key]||0));
+    action(metrics,'Refresh security diagnostics',()=>show('Security settings'));
 }
