@@ -2,6 +2,8 @@
 const $ = id => document.getElementById(id);
 const statusLine = $('status');
 const view = $('view');
+const retryAdmin = $('retryAdmin2781');
+let opening = false;
 const sections = ['Dashboard', 'Manage items', 'Deleted items', 'Add new item', 'Manage categories', 'Currency pricing', 'Discounts',
     'Scheduled releases', 'Limited editions', 'Sales statistics', 'VIP Management', 'Gold Purchase Management', 'Player accounts', 'Game diagnostics', 'Activity history', 'Security settings'];
 const game = 'https://spring-queen-3987.kgilaitis.workers.dev/';
@@ -48,6 +50,7 @@ function signedOut() {
     $('workspace').hidden = true;
     view.replaceChildren();
     statusLine.textContent = '';
+    retryAdmin.hidden = true;
 }
 
 async function api(path, body, type = 'application/json', allowAnonymous = false) {
@@ -57,12 +60,28 @@ async function api(path, body, type = 'application/json', allowAnonymous = false
         options.headers = {'Content-Type': type};
         options.body = type === 'application/json' ? JSON.stringify(body) : body;
     }
-    const response = await fetch('/admin/api/' + path, options);
-    const data = await response.json();
+    // Read-only calls may wait for a sleeping server. Never automatically
+    // retry a mutation (including payments, uploads or item changes).
+    const controller = new AbortController();
+    if (body === undefined) options.signal = controller.signal;
+    const timeout = body === undefined ? setTimeout(() => controller.abort(), 90000) : null;
+    let response, data;
+    try {
+        response = await fetch('/admin/api/' + path, options);
+        try { data = await response.json(); } catch { data = null; }
+    } catch (error) {
+        throw Error(error.name === 'AbortError'
+            ? 'Server is taking too long. Retry when it is ready.'
+            : 'Connection unavailable. Check your connection and retry.');
+    } finally { clearTimeout(timeout); }
     if (!response.ok) {
         if (response.status === 401 && !allowAnonymous) signedOut();
-        throw Error(typeof data.detail === 'string' ? data.detail : data.detail?.[0]?.msg || 'Request failed');
+        const error = Error(typeof data?.detail === 'string' ? data.detail
+            : 'Server request failed (HTTP ' + response.status + ').');
+        error.status = response.status;
+        throw error;
     }
+    if (data === null) throw Error('Server returned an unexpected response. Please retry.');
     return data;
 }
 
@@ -256,7 +275,12 @@ async function show(section, cursor, playerFilter = '') {
     }
     view.replaceChildren();
     node(view, 'h2', section);
-    if (section === 'Add new item') return editor();
+    if (section === 'Add new item') {
+        const data = await api('items');
+        if (request !== generation) return;
+        context = data;
+        return editor();
+    }
     if (section === 'VIP Management') return vipManager269(request);
     if (section === 'Gold Purchase Management') return goldManager270(request);
     if (section === 'Security settings') {
@@ -365,7 +389,7 @@ async function show(section, cursor, playerFilter = '') {
 }
 
 async function open() {
-    context = await api('items', undefined, undefined, true);
+    context = await api('session2781', undefined, undefined, true);
     $('login').hidden = true;
     $('workspace').hidden = false;
     if(String(context.player)!=='6'){
@@ -378,7 +402,30 @@ async function open() {
 
 $('signIn').onclick = () => { try { sessionStorage.setItem(pendingSection260,selected); } catch {} window.location.assign('/admin/oauth/start'); };
 for (const section of sections) action($('navigation'), section, () => show(section));
-open().catch(() => signedOut());
+async function connectAdmin() {
+    if (opening) return;
+    opening = true;
+    retryAdmin.hidden = true;
+    $('login').hidden = true;
+    $('workspace').hidden = true;
+    statusLine.textContent = 'Connecting to Admin Centre… The server may need a moment to wake up.';
+    try {
+        await open();
+        statusLine.textContent = '';
+    } catch (error) {
+        if (error.status === 401 || error.status === 403) {
+            signedOut();
+            if (error.status === 403) statusLine.textContent = 'Access denied. Sign in using an authorized Google account.';
+        } else {
+            // Distinguish temporary outage from unauthorized access. A successful
+            // session check keeps navigation usable if one admin section fails.
+            statusLine.textContent = error.message || 'Admin Centre temporarily unavailable.';
+            retryAdmin.hidden = false;
+        }
+    } finally { opening = false; }
+}
+retryAdmin.onclick = connectAdmin;
+connectAdmin();
 
 async function vipManager269(request) {
     const data=await api('vip269');
