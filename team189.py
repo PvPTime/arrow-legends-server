@@ -2,11 +2,11 @@ import security272
 import combo234
 """One event loop per arena, as with the existing private rooms."""
 import mastery202
-import asyncio, secrets, logging
+import asyncio, secrets, logging, math
 from itertools import combinations
 from time import monotonic as clock
 from fastapi import WebSocket, WebSocketDisconnect
-from ranked_play import ranked_board
+import series279
 from intelligence import MeasuredBoard,settle
 
 class Series:
@@ -18,6 +18,10 @@ class Series:
         self.active=active
         self.score=[0,0]
         self.history={p:[] for p in seats}
+        self.combos279={p:[] for p in seats}
+        self.accounts279={}
+        self.round_results279=[]
+        self.between279=False
         self.pool={}
         self.missing={}
         self.lock=asyncio.Lock()
@@ -27,12 +31,14 @@ class Series:
         self.setup()
 
     def setup(self):
-        self.puzzle,blocks=ranked_board(self.pool)
+        self.puzzle,blocks=series279.board_for(self.pool,1+sum(self.score))
         self.boards={p:MeasuredBoard(self.puzzle,blocks,self.heroes[p]) for p in self.players}
-        for p,b in self.boards.items(): b.player278=str(p)
+        for p,b in self.boards.items():
+            b.player278=str(p)
+            if p in self.accounts279:mastery202.equip(b,self.accounts279[p])
         self.ready=set()
         self.playing=False
-        self.deadline=clock()+40
+        self.deadline=max([clock()+40,*[t+2 for t in self.missing.values()]])
         self.rid=secrets.token_hex(12)
 
     async def send(self,p,**event):
@@ -50,26 +56,27 @@ class Series:
 
     async def board(self,p):
         await self.send(p,type='board',players=self.players,seat=self.players.index(p),puzzle=self.puzzle,
-                        hero=self.heroes[p],xp=self.boards[p].xp,round=1+sum(self.score),score=self.score,profiles275=self.profiles275 if not self.playing else {})
+                        hero=self.heroes[p],xp=self.boards[p].xp,round=1+sum(self.score),score=self.score,timed=sum(self.score)==0,best_of=3,profiles275=self.profiles275 if not self.playing else {})
         b=self.boards[p]
         if b.sequence:await self.send(p,**b.snapshot(clock()),seq=b.sequence)
 
     def start_if_ready(self):
-        if not self.playing and len(self.ready)==4 and not self.missing:
+        if not self.between279 and not self.playing and len(self.ready)==4 and not self.missing:
             self.started=self.playing=True
             self.start=clock()
             self.times={}
             self.progress={p:0 for p in self.players}
-            self.deadline=self.start+360
+            self.deadline=self.start+(60 if sum(self.score)==0 else 360)
 
     async def status(self):
         states=[dict(b.public(clock()),ready=p in self.ready,offline=p in self.missing)
                 for p,b in self.boards.items()]
         for p in self.players:
             await self.send(p,type='status',states=states,playing=self.playing,
-                            remaining=max(0,int(self.deadline-clock())))
+                            remaining=max(0,math.ceil(self.deadline-clock())),timed=sum(self.score)==0)
 
     async def finish(self,message,win=None,quitters=()):
+        if self.done:return
         if win is not None:
             idle=[p for p in self.players if not any(row.get('correct') for row in self.history[p])]
             if idle:
@@ -83,19 +90,41 @@ class Series:
             except Exception:
                 logging.exception('Team settlement failed')
                 message='Could not save this match'
-        combos=[self.boards[p].combo234.summary() for p in self.players] if self.started else None
+        combos=[series279.combine(self.combos279[p]) for p in self.players] if all(self.combos279.values()) else None
         if combos:
             await asyncio.to_thread(combo234.save_match,'Ranked',self.players,combos)
         for i,p in enumerate(self.players):
             payload={'combo234':combos[i]} if combos else {}
-            await self.send(p,type='end',winner=win,message=message,score=self.score,rated=rated,**payload)
+            await self.send(p,type='end',winner=win,message=message,score=self.score,rated=rated,round_details=self.round_results279[-1] if self.round_results279 else None,**payload)
             self.active.pop(p,None)
 
-    async def resolve(self,side):
+    async def resolve(self,side,reason='standard'):
+        if self.done or self.between279:return
         for p,b in self.boards.items():
             self.history[p].append(b.summary(self.times.get(p,clock())-self.start))
-        self.score[side]+=1
-        await self.finish('Match complete',side)
+            self.combos279[p].append(series279.combo(b))
+        counts=[sum(series279.released(self.boards[p]) for p in self.players[i:i+2]) for i in (0,2)]
+        details=dict(reason=reason,released=counts,duration=round(clock()-self.start,2),round=1+sum(self.score),timed=sum(self.score)==0,winner=side)
+        self.round_results279.append(details)
+        if side is not None:self.score[side]+=1
+        if max(self.score)>=2:
+            await self.finish('Series complete',side)
+            return
+        self.between279=True
+        self.playing=False
+        self.deadline=clock()+45
+        for p in self.players:
+            await self.send(p,type='round_result',score=self.score,**details)
+        # Keep the room lock free for disconnects and leave requests.
+        async def advance():
+            await asyncio.sleep(4)
+            async with self.lock:
+                if self.done:return
+                self.between279=False
+                self.setup()
+                for p in self.players:await self.board(p)
+                await self.status()
+        asyncio.create_task(advance())
 
     async def tick(self):
         while not self.done:
@@ -104,17 +133,21 @@ class Series:
                 if self.done:return
                 absent=[p for p,t in self.missing.items() if t<=clock()]
                 if absent:await self.finish('Player disconnected',quitters=absent)
+                elif self.between279:continue
                 elif clock()>self.deadline:
                     if not self.playing:
                         await self.finish('Ready check expired',quitters=set(self.players)-self.ready)
                     else:
+                        if sum(self.score)==0:
+                            counts={i:sum(series279.released(self.boards[p]) for p in self.players[i*2:i*2+2]) for i in (0,1)}
+                            await self.resolve(series279.outcome(counts),'timeout')
+                            continue
                         idle=[p for p in self.players if not self.progress[p] and self.boards[p].lives]
                         if idle:
                             await self.finish('Inactive player',quitters=idle)
                             return
                         left=[sum(len(self.boards[p].alive) for p in self.players[i:i+2]) for i in (0,2)]
-                        if left[0]==left[1]:await self.finish('Time expired · draw')
-                        else:await self.resolve(left.index(min(left)))
+                        await self.resolve(None if left[0]==left[1] else left.index(min(left)),'standard timeout')
                 else:
                     if self.playing:
                         for p,b in self.boards.items():
@@ -129,8 +162,9 @@ class Series:
             if m.get('type')=='leave':
                 await self.finish('Player left',quitters=[p])
                 return
+            if self.between279:return
             if not self.playing:
-                if m.get('type')!='ready':return
+                if m.get('type')!='ready' or clock()>=self.deadline:return
                 self.ready.add(p)
                 self.start_if_ready()
                 await self.status()
@@ -138,6 +172,11 @@ class Series:
             if m.get('type')!='rank_move':return
             b=self.boards[p]
             now=clock()
+            if now>=self.deadline:
+                if sum(self.score)==0:
+                    counts={i:sum(series279.released(self.boards[p]) for p in self.players[i*2:i*2+2]) for i in (0,1)}
+                    await self.resolve(series279.outcome(counts),'timeout')
+                return
             before=len(b.alive)
             outcome=b.move(m,now)
             if len(b.alive)<before:self.progress[p]+=1
@@ -148,12 +187,12 @@ class Series:
             if not b.alive or (not b.lives and not b.recover_until):self.times[p]=now
             side=self.players.index(p)//2
             pair=[self.boards[x] for x in self.players[side*2:side*2+2]]
-            if all(not x.alive for x in pair):await self.resolve(side)
-            elif all(not x.lives and not x.recover_until for x in pair):await self.resolve(1-side)
+            if all(not x.alive for x in pair):await self.resolve(side,'clear')
+            elif sum(self.score)==0:return
+            elif all(not x.lives and not x.recover_until for x in pair):await self.resolve(1-side,'lives')
             elif len(self.times)==4:
                 left=[sum(len(self.boards[x].alive) for x in self.players[i:i+2]) for i in (0,2)]
-                if left[0]==left[1]:await self.finish('Draw · equal arrows')
-                else:await self.resolve(left.index(min(left)))
+                await self.resolve(None if left[0]==left[1] else left.index(min(left)))
 
 def install(app,lookup,party,compatible,profile_cards=None):
     queue={}
@@ -193,7 +232,9 @@ def install(app,lookup,party,compatible,profile_cards=None):
         if not group:return
         accounts=await asyncio.to_thread(mastery202.read,group)
         room=Series({p:queue.pop(p) for p in group},active)
-        for p,account in zip(group,accounts):mastery202.equip(room.boards[p],account)
+        for p,account in zip(group,accounts):
+            room.accounts279[p]=account
+            mastery202.equip(room.boards[p],account)
         if profile_cards:
             room.profiles275=await asyncio.to_thread(profile_cards,group,True)
         active.update(dict.fromkeys(group,room))
@@ -213,6 +254,7 @@ def install(app,lookup,party,compatible,profile_cards=None):
             async with gate:
                 error=None
                 if not p:error='Google-linked account required'
+                elif m.get('rank_protocol')!=279:error='Refresh HOTEM: Arrows for Best of 3 Ranked'
                 elif p in active:
                     r=active[p]
                     async with r.lock:

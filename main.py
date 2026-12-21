@@ -15,61 +15,91 @@ from marketplace import migrate as migrate_market, profile_cards275
 from administrator import install as install_admin
 from payments import install as install_payments, migrate as migrate_gold
 from ranked_play import RankBoard, ranked_board
+import series279
 from competitive224 import check_catalog
 app=FastAPI()
 rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V278.1 ready'}
+def health(): return {'status':'HOTEM: Arrows V279 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
             room['timeout'].cancel()
     if replay:
         room.update(unranked_replay=True, round=1, score={'host': 0, 'guest': 0},
-                    match_id=secrets.token_hex(16), rank_participated=set(), rank_cleared=set())
-    puzzle, blockers = ranked_board(room)
+                    match_id=secrets.token_hex(16), rank_participated=set(), rank_cleared=set(), analytics={}, series_combos={}, series_results=[], series_started=None, settled279=False)
+    room['phase']='preparing'
+    puzzle, blockers = series279.board_for(room,room['round'])
     room['rank_id'] = secrets.token_hex(12)
     room['boards'] = {role: intelligence.MeasuredBoard(puzzle, blockers, hero) for role, hero in room['heroes'].items()}
     profiles=await run_in_threadpool(mastery202.read,room['players'])
     for role,account,player in zip(('host','guest'),profiles,room['players']):
         mastery202.equip(room['boards'][role],account)
         room['boards'][role].player278=str(player)
+    if room.get('phase')=='closed':return
     room.update(phase='ready', ready=set(), deadline=time.time()+30)
     room['timeout'] = asyncio.create_task(ready_timeout(room))
     event = dict(type='rank_board', level=room['level'], round=room['round'], score=room['score'],
                  puzzle=puzzle, rank_id=room['rank_id'], winner=winner,
-                 remaining=max(0, room['deadline']-time.time()))
+                 remaining=max(0, room['deadline']-time.time()), timed=room['round']==1, best_of=3,unranked_replay=bool(room.get('unranked_replay')))
     for role in ('host', 'guest'):
         await room[role].send_json(dict(event, hero=room['heroes'][role],xp=room['boards'][role].xp, rival=room['boards']['guest' if role=='host' else 'host'].public(time.monotonic())))
 
 
-async def finish_round(room, winner, forfeit=False):
-    if room.get('auto') and winner and not forfeit and room.get('boards'):
+async def finish_round(room, winner, forfeit=False, reason='standard'):
+    if room.get('settled279') or room.get('phase')=='closed':return
+    if room.get('timeout') and room['timeout'] is not asyncio.current_task():
+        room['timeout'].cancel()
+    ranked=room.get('auto')
+    room['phase']='settling'
+    details={}
+    if ranked and not forfeit and room.get('boards'):
+        elapsed=max(0,time.time()-room['started'])
+        counts={seat:series279.released(board) for seat,board in room['boards'].items()}
+        details=dict(reason=reason,released=counts,duration=round(elapsed,2),timed=room['round']==1, winner=winner,round=room['round'])
+        room.setdefault('series_results',[]).append(details)
         for seat,board in room['boards'].items():
-            room.setdefault('analytics',{}).setdefault(seat,[]).append(board.summary(time.time()-room['started']))
-    room.update(phase='finished', replay=set())
-    if room.get('auto') and winner:
-        room['score'][winner] += 1
-    room.setdefault('match_id', secrets.token_hex(16))
-    room.setdefault('started', time.time())
-    if forfeit:
-        room['rank_forfeit'] = True
-    room['phase'] = 'settling'
-    result = dict(type='result', winner=winner, score=room.get('score'), double_loss=winner is None, forfeit=forfeit)
-    await run_in_threadpool(save_match, dict(room), winner or 'both_loss')
+            row=board.summary(elapsed)
+            room.setdefault('analytics',{}).setdefault(seat,[]).append(row)
+            room.setdefault('series_combos',{}).setdefault(seat,[]).append(series279.combo(board))
+        if winner is not None:room['score'][winner]+=1
+        complete=max(room['score'].values())>=2
+        if not complete:
+            event=dict(type='round_result',winner=winner,score=room['score'],**{k:v for k,v in details.items() if k!='winner'})
+            room['phase']='between'
+            for seat in ('host','guest'):
+                try:await room[seat].send_json(event)
+                except (WebSocketDisconnect,RuntimeError,OSError):pass
+            await asyncio.sleep(4)
+            if room['phase']!='between':return
+            if winner is not None:room['round']+=1
+            await prepare_rank_round(room,winner)
+            return
+    room['settled279']=True
+    room.setdefault('match_id',secrets.token_hex(16))
+    room.setdefault('started',time.time())
+    if forfeit:room['rank_forfeit']=True
+    if ranked:
+        room['progress']=dict(room.get('progress',{}),series279=room.get('series_results',[]),score279=room['score'])
+        room['started']=room.get('series_started') or room['started']
+    result=dict(type='result',winner=winner,score=room.get('score'),double_loss=winner is None,forfeit=forfeit,unranked_replay=bool(room.get('unranked_replay')),**{k:v for k,v in details.items() if k!='winner'})
+    await run_in_threadpool(save_match,dict(room),winner or 'both_loss')
     combos={}
-    if room.get('auto') and room.get('boards') and room.get('progress'):
-        combos={role:b.combo234.summary() for role,b in room['boards'].items()}
-        await run_in_threadpool(combo234.save_match,'Ranked',room['players'],[combos['host'],combos['guest']])
-    if room['phase'] == 'settling':
-        room['phase'] = 'finished'
-    for role in ('host', 'guest'):
-        try:
-            await room[role].send_json(dict(result,combo234=combos[role]) if role in combos else result)
-        except (WebSocketDisconnect, RuntimeError):
-            pass
+    if ranked and not room.get('unranked_replay') and room.get('series_combos'):
+        combos={seat:series279.combine(rows) for seat,rows in room['series_combos'].items()}
+        if len(combos)==2:await run_in_threadpool(combo234.save_match,'Ranked',room['players'],[combos['host'],combos['guest']])
+    if room['phase']=='settling':room.update(phase='finished',replay=set())
+    for seat in ('host','guest'):
+        try:await room[seat].send_json(dict(result,combo234=combos[seat]) if seat in combos else result)
+        except (WebSocketDisconnect,RuntimeError,OSError):pass
+
+async def timed_round279(room,rid):
+    await asyncio.sleep(max(0,room['round_deadline279']-time.monotonic()))
+    if room['phase']=='playing' and room['rank_id']==rid:
+        room['phase']='settling'
+        await finish_round(room,series279.outcome({s:series279.released(b) for s,b in room['boards'].items()}),reason='timeout')
 
 
 @app.websocket('/ws')
@@ -93,7 +123,7 @@ async def socket(ws:WebSocket):
                     player=await run_in_threadpool(lookup_play,m.get('token'),True)
                     if not player:
                         await ws.send_json({'type':'error','message':'Link Google and check online beta access to play HOTEM League'});continue
-                    if m.get('rank_protocol') != 187:
+                    if m.get('rank_protocol') != 279:
                         await ws.send_json({'type':'error','message':'Refresh HOTEM: Arrows to play verified HOTEM League'});continue
                     hero=m.get('hero')
                     if not player or type(hero) is not int or not 0<=hero<10:
@@ -163,15 +193,24 @@ async def socket(ws:WebSocket):
                     room['phase']='playing';room['started']=time.time();room['progress']={}
                     if room.get('timeout'): room['timeout'].cancel()
                     room.setdefault('match_id',secrets.token_hex(16))
+                    if room.get('auto'):
+                        if not room.get('series_started'):room['series_started']=room['started']
+                        if room['round']==1:
+                            room['round_deadline279']=time.monotonic()+60
+                            room['timeout']=asyncio.create_task(timed_round279(room,room['rank_id']))
                     for seat,rival in (('host','guest'),('guest','host')):
                         event={'type':'go','round':room.get('round',1),'score':room.get('score')}
                         if room.get('auto'):
-                            event.update(rank_id=room['rank_id'],opponent=room['boards'][rival].public(time.monotonic()))
+                            event.update(timed=room['round']==1,remaining=max(0,room.get('round_deadline279',0)-time.monotonic()) if room['round']==1 else None,rank_id=room['rank_id'],opponent=room['boards'][rival].public(time.monotonic()))
                         await room[seat].send_json(event)
                 else: await broadcast_ready(room)
             elif t=='rank_move' and room.get('auto') and phase=='playing' and m.get('rank_id')==room['rank_id']:
                 board=room['boards'][role]
                 now=time.monotonic()
+                if room['round']==1 and now>=room['round_deadline279']:
+                    room['phase']='settling'
+                    await finish_round(room,series279.outcome({s:series279.released(b) for s,b in room['boards'].items()}),reason='timeout')
+                    continue
                 outcome=board.move(m,now)
                 if outcome is None:
                     continue
@@ -186,7 +225,7 @@ async def socket(ws:WebSocket):
                 if not board.alive:
                     room.setdefault('rank_cleared',set()).add(role)
                     winner=role
-                elif not board.lives and not board.recover_until:
+                elif room['round']!=1 and not board.lives and not board.recover_until:
                     winner='guest' if role=='host' else 'host'
                 rank_id=room['rank_id']
                 if board.recover_until:
@@ -208,7 +247,7 @@ async def socket(ws:WebSocket):
                     await other.send_json(dict(status,type='progress',rank_id=rank_id))
                 finally:
                     if winner:
-                        await finish_round(room,winner)
+                        await finish_round(room,winner,reason='clear' if not board.alive else 'lives')
             elif t=='progress' and phase=='playing' and not room.get('auto'):
                 room['progress'][role]={k:m.get(k) for k in ('hero','left','lives')}
                 appearances=room.setdefault('skins232',{})
@@ -229,7 +268,7 @@ async def socket(ws:WebSocket):
                     if room.get('auto'):
                         await prepare_rank_round(room,replay=True)
                         continue
-                    room['phase']='playing';room['replay'].clear();room['started']=time.time();room['progress']={};room['match_id']=secrets.token_hex(16)
+                    room['phase']='playing';room['settled279']=False;room['replay'].clear();room['started']=time.time();room['progress']={};room['match_id']=secrets.token_hex(16)
                     event={'type':'replay_go','seed':secrets.randbelow(100000)+1}
                     await room['host'].send_json(event);await room['guest'].send_json(event)
                 else: await ws.send_json({'type':'replay_wait'})
@@ -239,10 +278,14 @@ async def socket(ws:WebSocket):
         assigned=assignments.pop(ws,None)
         if room is None and assigned: code,room,role=assigned
         if room is not None:
-            if room.get('timeout'): room['timeout'].cancel()
-            if room['phase'] in ('playing','resolving'):
+            if room.get('timeout') and room.get('phase')!='settling': room['timeout'].cancel()
+            if not room.get('settled279') and (room['phase'] in ('playing','resolving','between') or (room.get('auto') and room.get('series_started') and room['phase'] in ('ready','preparing'))):
                 room['abandoned']=role
+                room['settled279']=True
                 room['phase']='closed'
+                if room.get('series_started'):
+                    room['started']=room['series_started']
+                    room['progress']=dict(room.get('progress',{}),series279=room.get('series_results',[]),score279=room['score'])
                 await run_in_threadpool(save_match,dict(room),'guest' if role=='host' else 'host')
             rooms.pop(code,None);room['phase']='closed';other=room['guest' if role=='host' else 'host']
             if other:
@@ -386,7 +429,14 @@ def save_match(room,winner):
     try:
         with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=10) as c:
             social_schema(c);c.execute('INSERT INTO arrow_matches(id,host,guest,winner,level,duration,details) VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb) ON CONFLICT DO NOTHING',(room['match_id'],a,b,winner,room.get('level'),max(0,int(time.time()-room['started'])),json.dumps(room.get('progress',{}))))
-            changes=award(c,room,winner) or {}
+            # The existing wallet/rating API settles a single match. Translate a
+            # completed, server-decided series to that legacy contract only here;
+            # stored history and any round diagnostics retain the real 2–x score.
+            reward_room=dict(room)
+            if room.get('auto') and room.get('settled279') and winner in ('host','guest') and room.get('score',{}).get(winner)==2 and not room.get('rank_forfeit') and not room.get('abandoned'):
+                reward_room['score']={seat:int(seat==winner) for seat in ('host','guest')}
+                reward_room['rank_cleared']=set(room.get('rank_cleared',()))|{winner}
+            changes=award(c,reward_room,winner) or {}
             if room.get('analytics') and not room.get('abandoned') and c.execute('SELECT 1 FROM arrow_rank_events157 WHERE id=%s',(room['match_id'],)).fetchone():
                 for role,p in zip(('host','guest'),(a,b)):
                     intelligence.record(c,p,'Solo',room['match_id'],room['heroes'][role],role==winner,room['analytics'][role],changes.get(role))
@@ -479,7 +529,7 @@ def social(body:SocialRequest):
     except psycopg.Error:raise HTTPException(503,'Social database unavailable')
 
 async def broadcast_ready(room):
-    event={'type':'ready_check','level':room['level'],'round':room.get('round',1),'score':room.get('score'),'ready':list(room['ready']),'remaining':max(0,room['deadline']-time.time())}
+    event={'type':'ready_check','level':room['level'],'round':room.get('round',1),'score':room.get('score'),'ready':list(room['ready']),'remaining':max(0,room['deadline']-time.time()),'timed':room.get('auto') and room.get('round')==1,'best_of':3 if room.get('auto') else 1}
     for peer in (room['host'],room['guest']): await peer.send_json(event)
 
 async def ready_timeout(room):
