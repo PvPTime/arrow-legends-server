@@ -177,6 +177,10 @@ class RankBoard:
             return 'Arrow released', []
         self.combo234.attempt(False)
         was_red = arrow in self.red
+        # Immortality protects from damage, not unlimited queued red releases.
+        # Count only active arrows; previously released/destroyed reds cannot occupy the slot.
+        if self.hero == 3 and now < self.immune_until and not was_red and self.red.intersection(self.alive):
+            return 'Immortality · release the active red arrow first', []
         self.red.add(arrow)
         pair = (arrow, blocker)
         if was_red or pair in self.collisions:
