@@ -21,7 +21,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V275 ready'}
+def health(): return {'status':'HOTEM: Arrows V278 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -33,8 +33,9 @@ async def prepare_rank_round(room, winner=None, replay=False):
     room['rank_id'] = secrets.token_hex(12)
     room['boards'] = {role: intelligence.MeasuredBoard(puzzle, blockers, hero) for role, hero in room['heroes'].items()}
     profiles=await run_in_threadpool(mastery202.read,room['players'])
-    for role,account in zip(('host','guest'),profiles):
+    for role,account,player in zip(('host','guest'),profiles,room['players']):
         mastery202.equip(room['boards'][role],account)
+        room['boards'][role].player278=str(player)
     room.update(phase='ready', ready=set(), deadline=time.time()+30)
     room['timeout'] = asyncio.create_task(ready_timeout(room))
     event = dict(type='rank_board', level=room['level'], round=room['round'], score=room['score'],
@@ -218,6 +219,7 @@ async def socket(ws:WebSocket):
                     except (KeyError, ValueError, psycopg.Error):
                         appearances[role]={}
                 m['skin232']=appearances[role].get(str(m.get('hero')))
+                m['player278']=str(room['players'][0 if role=='host' else 1])
                 await other.send_json(m)
             elif t=='finish' and phase=='playing' and not room.get('auto') and type(m.get('success')) is bool:
                 await finish_round(room,role if m['success'] else ('guest' if role=='host' else 'host'))
@@ -404,6 +406,32 @@ def social(body:SocialRequest):
             social_schema(c)
             c.execute('INSERT INTO arrow_presence(player) VALUES (%s) ON CONFLICT(player) DO UPDATE SET seen=now()',(me,))
             action=body.action;t=body.target
+            if action in ('battle_profile278','battle_friend278'):
+                if not re.fullmatch('[0-9]{1,18}',t) or int(t)==int(me) or not c.execute('SELECT 1 FROM arrow_guest_accounts WHERE player_id=%s',(t,)).fetchone():
+                    raise HTTPException(400,'Invalid player ID')
+                t=str(int(t))
+                if blocked(c,me,t):raise HTTPException(404,'Player unavailable')
+                # Serialize the pair to avoid simultaneous cross-requests.
+                if action=='battle_friend278':
+                    c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,278))',(':'.join(sorted((str(me),t))),))
+                    if blocked(c,me,t):raise HTTPException(404,'Player unavailable')
+                relation=c.execute('SELECT sender,receiver,accepted FROM arrow_friends WHERE (sender=%s AND receiver=%s) OR (sender=%s AND receiver=%s)',(me,t,t,me)).fetchone()
+                if action=='battle_friend278' and not relation:
+                    c.execute('INSERT INTO arrow_friends(sender,receiver) VALUES (%s,%s) ON CONFLICT DO NOTHING',(me,t))
+                    relation=(me,t,False)
+                friend='none' if not relation else 'friends' if relation[2] else 'incoming' if str(relation[1])==str(me) else 'sent'
+                if action=='battle_friend278':return {'friend':friend}
+                row=c.execute('SELECT settings FROM arrow_royal182 WHERE player=%s',(t,)).fetchone()
+                if not row or not row[0].get('public'):return {'public':False,'friend':friend}
+                n=c.execute('SELECT nickname FROM arrow_nicknames WHERE player=%s',(t,)).fetchone()
+                pic=c.execute('SELECT picture FROM arrow_avatars WHERE player=%s',(t,)).fetchone()
+                frame=profile_cards275(c,[t],viewer=me,public_only=True).get(t,{}).get('frame')
+                ranks={}
+                for mode,table in (('Solo','arrow_rank157'),('Team','arrow_team189')):
+                    rating,wins,losses=c.execute(f'SELECT rating,wins,losses FROM {table} WHERE player=%s AND season=-1',(t,)).fetchone() or (1000,0,0)
+                    ranks[mode]={'rating':rating,'wins':wins,'losses':losses}
+                import vip268
+                return {'public':True,'friend':friend,'picture':pic[0] if pic else None,'frame':frame,'name':n[0] if n else 'Player #'+t,'ranks':ranks,'vip_live_until':vip268.access_until(c,t)}
             if action=='avatar':
                 if t:
                     import base64, io
@@ -425,6 +453,9 @@ def social(body:SocialRequest):
                 c.execute('INSERT INTO arrow_nicknames VALUES (%s,%s) ON CONFLICT(player) DO UPDATE SET nickname=excluded.nickname',(me,t))
             if action not in ('list','heartbeat','avatar','nickname'):
                 if not re.fullmatch('[0-9]{1,18}',t) or int(t)==int(me) or not c.execute('SELECT 1 FROM arrow_guest_accounts WHERE player_id=%s',(t,)).fetchone():raise HTTPException(400,'Invalid player ID')
+                if action in ('request','accept','remove','block','unblock'):
+                    t=str(int(t))
+                    c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,278))',(':'.join(sorted((str(me),t))),))
                 if action=='request':
                     if blocked(c,me,t):raise HTTPException(403,'Player unavailable')
                     if not c.execute('SELECT 1 FROM arrow_friends WHERE (sender=%s AND receiver=%s) OR (sender=%s AND receiver=%s)',(me,t,t,me)).fetchone():c.execute('INSERT INTO arrow_friends(sender,receiver) VALUES (%s,%s)',(me,t))

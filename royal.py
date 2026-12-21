@@ -96,7 +96,8 @@ def install(app, lookup, is_blocked):
                 rank = connection.execute('SELECT rating FROM arrow_rank157 WHERE player=%s AND season=%s', (target, season())).fetchone()
                 from skins232 import public
                 avatar266 = connection.execute('SELECT picture FROM arrow_avatars WHERE player=%s',(target,)).fetchone()
-                return dict(photo=avatar266[0] if avatar266 else None, skins=public(connection,target),player=str(target), name=name[0] if name else f'Player #{target}', hero=settings.hero,
+                hero_xp278=connection.execute('SELECT xp FROM arrow_xp202 WHERE player=%s AND hero=%s',(target,settings.hero)).fetchone()
+                return dict(hero_xp278=hero_xp278[0] if hero_xp278 else 0,achievements278=[a['name'] for a in stats['objectives'] if a['type']=='Achievement' and a['count']>=a['target']],photo=avatar266[0] if avatar266 else None, skins=public(connection,target),player=str(target), name=name[0] if name else f'Player #{target}', hero=settings.hero,
                             equipped=settings.equipped, cosmetics=[item for item in catalogue(connection, target) if item['id'] in settings.equipped.values()], level=stats['level'], xp=stats['xp'], prestige=stats.get('prestige',False), wins=stats['wins'], rating=rank[0] if rank else 1000)
 
             ensure(connection, player)

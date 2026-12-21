@@ -90,7 +90,7 @@ class Seat:
 
     def public(self):
         return {
-            'slot': self.slot, 'name': self.name, 'hero': self.hero,
+            'slot': self.slot, 'name': self.name, 'hero': self.hero, 'player278': str(self.player) if self.player is not None else None,
             'xp': self.xp, 'skin232': self.skin232, 'ai': self.ws is None, 'alive': sorted(self.alive),
             'lives': self.lives, 'shield': self.shield, 'immune': self.immune,
             'status': self.status,
@@ -206,7 +206,7 @@ class TeamRoom:
             alive, lives, shield, immune = (message.get(k) for k in ('alive', 'lives', 'shield', 'immune'))
             if (not isinstance(alive, list) or len(alive) > len(seat.alive)
                     or not all(integer(i, 0, len(self.blockers)-1) for i in alive)
-                    or not integer(lives, 0, 5 if seat.hero == 9 else 3) or not integer(shield, 0, 100)
+                    or not integer(lives, 0, 8 if seat.hero in (4,7) else 5 if seat.hero == 9 else 4 if seat.hero == 0 else 3) or not integer(shield, 0, 100)
                     or type(immune) is not bool):
                 return
             remaining = set(alive)

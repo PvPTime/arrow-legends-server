@@ -281,9 +281,7 @@ class RankBoard:
         elif mode == 'immune':
             self.immune_until = now + count
         elif mode == 'heal':
-            if self.lives >= 3:
-                return 'Lives already full', []
-            self.lives = min(3,self.lives+count)
+            self.lives += count
         elif mode == 'restore':
             self.lives = max(3, self.lives)
             self.shields[slot] += count
@@ -388,7 +386,7 @@ class RankBoard:
         return 'Move unavailable', []
 
     def public(self, now):
-        return dict(hero=self.hero,xp=self.xp,name=self.name,skin232=getattr(self,'skin232',None), vip_live_until=getattr(self,'vip_live_until',0), alive=sorted(self.alive), left=len(self.alive),
+        return dict(hero=self.hero,xp=self.xp,name=self.name,player278=getattr(self,'player278',None),skin232=getattr(self,'skin232',None), vip_live_until=getattr(self,'vip_live_until',0), alive=sorted(self.alive), left=len(self.alive),
                     lives=self.lives, recovery=max(0,self.recover_until-now), recoveries=self.recoveries, shield=sum(self.shields), immune=self.immune_until > now, immuneMs266=max(0,self.immune_until-now)*1000)
 
     def snapshot(self, now, notice='', hints=()):

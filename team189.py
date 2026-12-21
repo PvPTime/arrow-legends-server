@@ -29,6 +29,7 @@ class Series:
     def setup(self):
         self.puzzle,blocks=ranked_board(self.pool)
         self.boards={p:MeasuredBoard(self.puzzle,blocks,self.heroes[p]) for p in self.players}
+        for p,b in self.boards.items(): b.player278=str(p)
         self.ready=set()
         self.playing=False
         self.deadline=clock()+40

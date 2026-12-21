@@ -77,6 +77,7 @@ class Party:
         self.boards=[RankBoard(self.puzzle,blocks,h) for h in [self.heroes[p] for p in self.people]+self.ai]
         for b,a,p in zip(self.boards,profiles,self.people):
             mastery202.equip(b,a)
+            b.player278=str(p)
             level=self.hero_levels237.get(p)
             if level in (1,30):
                 b.battle_level237=level
