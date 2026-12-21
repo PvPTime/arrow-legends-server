@@ -11,7 +11,7 @@ from ranked import award, install as install_ranked
 from team import install as install_team_routes
 from royal import install as install_royal, migrate as migrate_royal
 from ranked import schema as ranked_schema
-from marketplace import migrate as migrate_market
+from marketplace import migrate as migrate_market, profile_cards275
 from administrator import install as install_admin
 from payments import install as install_payments, migrate as migrate_gold
 from ranked_play import RankBoard, ranked_board
@@ -21,7 +21,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V273 ready'}
+def health(): return {'status':'HOTEM: Arrows V275 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -113,10 +113,11 @@ async def socket(ws:WebSocket):
                     assignments[peer]=(code,room,'host');assignments[ws]=(code,room,'guest')
                     names=await run_in_threadpool(match_names154,pid,player)
                     avatars=await run_in_threadpool(match_avatars156,pid,player)
+                    profiles=await run_in_threadpool(match_profiles275,[pid,player])
                     room['accept_deadline']=time.monotonic()+30
                     room['timeout']=asyncio.create_task(accept_timeout(code,room))
                     for sock,is_host,own,opp,h in ((peer,True,pid,player,hero),(ws,False,player,pid,ph)):
-                        await sock.send_json({'type':'found','host':is_host,'opponent':opp,'own_avatar':avatars.get(own),'opponent_avatar':avatars.get(opp),'own_name':names.get(own,'Player #'+own),'opponent_name':names.get(opp,'Player #'+opp),'level':room['level'],'remaining':max(0,room['accept_deadline']-time.monotonic())})
+                        await sock.send_json({'type':'found','host':is_host,'opponent':opp,'own_avatar':avatars.get(own),'opponent_avatar':avatars.get(opp),'own_frame275':profiles.get(own,{}).get('frame'),'opponent_frame275':profiles.get(opp,{}).get('frame'),'own_name':names.get(own,'Player #'+own),'opponent_name':names.get(opp,'Player #'+opp),'level':room['level'],'remaining':max(0,room['accept_deadline']-time.monotonic())})
                     continue
                 if ws in queue: continue
                 if t=='create' and len(rooms)<1000:
@@ -442,7 +443,8 @@ def social(body:SocialRequest):
             ids.update(int(r[0]) for r in c.execute('SELECT target FROM arrow_blocks WHERE owner=%s',(me,)))
             nicknames={str(i):name for i,name in c.execute('SELECT player,nickname FROM arrow_nicknames WHERE player=ANY(%s)',(list(ids),))}
             avatars={str(i):pic for i,pic in c.execute('SELECT player,picture FROM arrow_avatars WHERE player=ANY(%s)',(list(ids),))}
-            return {'me':str(me),'avatars':avatars,'nicknames':nicknames,'friends':[{'id':str(b if str(a)==me else a),'accepted':ok,'incoming':str(b)==me,'online':online} for a,b,ok,online in friends],'blocked':[str(r[0]) for r in c.execute('SELECT target FROM arrow_blocks WHERE owner=%s',(me,))],'history':[{'opponent':str(b if str(a)==me else a),'result':'Win' if winner==('host' if str(a)==me else 'guest') else 'Loss','level':level,'duration':duration,'details':details,'date':played.isoformat()} for a,b,winner,level,duration,details,played in history]}
+            frames={p:card['frame'] for p,card in profile_cards275(c,ids,viewer=me).items()}
+            return {'me':str(me),'avatars':avatars,'frames275':frames,'nicknames':nicknames,'friends':[{'id':str(b if str(a)==me else a),'accepted':ok,'incoming':str(b)==me,'online':online} for a,b,ok,online in friends],'blocked':[str(r[0]) for r in c.execute('SELECT target FROM arrow_blocks WHERE owner=%s',(me,))],'history':[{'opponent':str(b if str(a)==me else a),'result':'Win' if winner==('host' if str(a)==me else 'guest') else 'Loss','level':level,'duration':duration,'details':details,'date':played.isoformat()} for a,b,winner,level,duration,details,played in history]}
     except psycopg.Error:raise HTTPException(503,'Social database unavailable')
 
 async def broadcast_ready(room):
@@ -501,7 +503,10 @@ def party150(body:SocialRequest):
             activity=c.execute('SELECT playing FROM arrow_party_activity WHERE player=%s AND seen>%s',(outgoing[1],now-15)).fetchone() if outgoing else None
             p=membership(me); members=[]
             if p: members=[{'id':str(i),'name':n or 'Player #'+str(i)} for i,n in c.execute('SELECT m.player,n.nickname FROM arrow_party_members m LEFT JOIN arrow_nicknames n ON n.player=m.player WHERE m.party=%s',(p[0],))]
-            return {'incoming':{'id':incoming[0],'sender':str(incoming[1]),'remaining':max(0,incoming[2]-now),'name':incoming[3] or 'Player #'+str(incoming[1]),'picture':incoming[4],'presented':incoming[5]} if incoming else None,'outgoing':{'id':outgoing[0],'receiver':str(outgoing[1]),'status':outgoing[2],'presented':outgoing[4],'playing':bool(activity and activity[0])} if outgoing else None,'members':members}
+            profiles=profile_cards275(c,[m['id'] for m in members]+([incoming[1]] if incoming else []),viewer=me)
+            for member in members:
+                member['profile275']=profiles.get(member['id'])
+            return {'incoming':{'id':incoming[0],'sender':str(incoming[1]),'remaining':max(0,incoming[2]-now),'name':incoming[3] or 'Player #'+str(incoming[1]),'picture':incoming[4],'frame275':profiles.get(str(incoming[1]),{}).get('frame'),'presented':incoming[5]} if incoming else None,'outgoing':{'id':outgoing[0],'receiver':str(outgoing[1]),'status':outgoing[2],'presented':outgoing[4],'playing':bool(activity and activity[0])} if outgoing else None,'members':members}
     except psycopg.Error: raise HTTPException(503,'Party database unavailable')
 
 
@@ -521,6 +526,14 @@ def match_avatars156(a,b):
         return {}
 
 
+def match_profiles275(players, public_only=False):
+    try:
+        with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=5) as c:
+            return profile_cards275(c,players,public_only=public_only)
+    except (psycopg.Error,KeyError):
+        return {}
+
+
 def team_party_players(player):
     """Use current party membership for the same-team join shortcut."""
     try:
@@ -535,7 +548,7 @@ def team_party_players(player):
         return set()
 
 
-install_team_routes(app, lookup_play, can_pair, match_names154, team_party_players)
+install_team_routes(app, lookup_play, can_pair, match_names154, team_party_players, match_profiles275)
 
 install_ranked(app,lookup_player)
 
@@ -563,7 +576,7 @@ security272.install(app, lookup_player)
 install_payments(app, lookup_player)
 vip268.install(app, lookup_player)
 intelligence.install(app, lookup_player)
-team189.install(app, lookup_play, team_party_players, can_pair)
+team189.install(app, lookup_play, team_party_players, can_pair, match_profiles275)
 intelligence.practice(app,lookup_play)
 
 import coop203

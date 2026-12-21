@@ -150,6 +150,37 @@ def catalogue(c, player):
     return items
 
 
+def profile_cards275(c, players, viewer=None, public_only=False):
+    """Minimal account-backed display metadata for an already authorised audience.
+    Private and blocked profiles never appear on public standings. Only saved,
+    owned frame items are returned; no wallet, token, or complete settings leak.
+    """
+    ids = sorted({int(p) for p in players if p is not None})
+    if not ids:
+        return {}
+    rows = c.execute("""
+        SELECT r.player, m.id, m.details, a.picture
+        FROM arrow_royal182 r
+        JOIN arrow_owned157 o ON o.player=r.player AND o.item=r.settings->'equipped'->>'frame'
+        JOIN arrow_market_items187 m ON m.id=o.item
+        LEFT JOIN arrow_avatars a ON a.player=r.player
+        WHERE r.player=ANY(%s)
+          AND (NOT %s OR r.settings->>'public'='true' OR r.player=%s)
+          AND NOT EXISTS (SELECT 1 FROM arrow_blocks b
+            WHERE (b.owner=%s AND b.target=r.player) OR (b.target=%s AND b.owner=r.player))
+        """, (ids, public_only, int(viewer) if viewer is not None else None,
+              int(viewer) if viewer is not None else None, int(viewer) if viewer is not None else None))
+    result = {}
+    for player, id, details, picture in rows:
+        item = card(id, details, datetime.now(timezone.utc))
+        if item['slot'] != 'frame':
+            continue
+        frame = {k:item.get(k) for k in ('id','slot','name','asset','media','animation')}
+        if frame['asset'] or frame['media'] or frame['animation']:
+            result[str(player)] = dict(frame=frame, picture=picture)
+    return result
+
+
 def buy(c, player, id, currency, expected=None):
     if currency not in ('gold', 'gems'):
         raise HTTPException(400, 'Invalid currency')

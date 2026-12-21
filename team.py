@@ -86,6 +86,7 @@ class Seat:
     next_move: float = 0
     xp: int = 0
     skin232: dict | None = None
+    profile275: dict | None = None
 
     def public(self):
         return {
@@ -137,7 +138,7 @@ class TeamRoom:
             'remaining': max(0, self.deadline - time.monotonic()),
             'ready': sorted(self.ready), 'rematch': sorted(self.replay),
             'winner': self.winner, 'lastWinner': self.last_winner, 'reason': self.reason,
-            'seats': [seat.public() for seat in self.seats.values()],
+            'seats': [dict(seat.public(),profile275=seat.profile275) if self.phase=='lobby' else seat.public() for seat in self.seats.values()],
         })
 
     async def prepare(self):
@@ -332,7 +333,7 @@ class TeamRoom:
                             break
 
 
-def install(app, lookup_player, can_pair, profile_names, party_players):
+def install(app, lookup_player, can_pair, profile_names, party_players, profile_cards=None):
     rooms, active = {}, {}
 
     def retire(room):
@@ -359,6 +360,7 @@ def install(app, lookup_player, can_pair, profile_names, party_players):
             account=(await run_in_threadpool(mastery202.read,[player]))[0]
             xp=account['xp'].get(hero,0)
             skin232=account.get('skins',{}).get(str(hero))
+            profile275=(await run_in_threadpool(profile_cards,[player],True)).get(player) if profile_cards else None
             action = request.get('type')
             if action == 'create':
                 mode, difficulty = request.get('mode'), request.get('difficulty')
@@ -369,7 +371,7 @@ def install(app, lookup_player, can_pair, profile_names, party_players):
                 code = str(secrets.randbelow(900000) + 100000)
                 while code in rooms:
                     code = str(secrets.randbelow(900000) + 100000)
-                seat = Seat(0, name, hero, ws, player,xp=xp,skin232=skin232)
+                seat = Seat(0, name, hero, ws, player,xp=xp,skin232=skin232,profile275=profile275)
                 room = rooms[code] = active[player] = TeamRoom(code, mode, difficulty, seat, retire)
                 async with room.lock:
                     await room.send(seat, {'type': 'joined', 'slot': 0})
@@ -397,7 +399,7 @@ def install(app, lookup_player, can_pair, profile_names, party_players):
                             raise ValueError('Room unavailable for this account.')
                     if candidate.phase != 'lobby' or player in active:
                         raise ValueError('Account already in a team lobby.')
-                    seat = Seat(slot, name, hero, ws, player,xp=xp,skin232=skin232)
+                    seat = Seat(slot, name, hero, ws, player,xp=xp,skin232=skin232,profile275=profile275)
                     candidate.seats[slot] = seat
                     active[player] = room = candidate
                     await room.send(seat, {'type': 'joined', 'slot': slot})

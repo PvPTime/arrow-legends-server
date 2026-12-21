@@ -23,6 +23,7 @@ class Series:
         self.lock=asyncio.Lock()
         self.done=False
         self.started=False
+        self.profiles275={}
         self.setup()
 
     def setup(self):
@@ -48,7 +49,7 @@ class Series:
 
     async def board(self,p):
         await self.send(p,type='board',players=self.players,seat=self.players.index(p),puzzle=self.puzzle,
-                        hero=self.heroes[p],xp=self.boards[p].xp,round=1+sum(self.score),score=self.score)
+                        hero=self.heroes[p],xp=self.boards[p].xp,round=1+sum(self.score),score=self.score,profiles275=self.profiles275 if not self.playing else {})
         b=self.boards[p]
         if b.sequence:await self.send(p,**b.snapshot(clock()),seq=b.sequence)
 
@@ -153,7 +154,7 @@ class Series:
                 if left[0]==left[1]:await self.finish('Draw · equal arrows')
                 else:await self.resolve(left.index(min(left)))
 
-def install(app,lookup,party,compatible):
+def install(app,lookup,party,compatible,profile_cards=None):
     queue={}
     active={}
     gate=asyncio.Lock()
@@ -192,6 +193,8 @@ def install(app,lookup,party,compatible):
         accounts=await asyncio.to_thread(mastery202.read,group)
         room=Series({p:queue.pop(p) for p in group},active)
         for p,account in zip(group,accounts):mastery202.equip(room.boards[p],account)
+        if profile_cards:
+            room.profiles275=await asyncio.to_thread(profile_cards,group,True)
         active.update(dict.fromkeys(group,room))
         async with room.lock:
             for p in group:await room.board(p)

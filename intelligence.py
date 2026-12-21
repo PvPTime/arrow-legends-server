@@ -254,7 +254,10 @@ def install(app,lookup):
         p=lookup(q.token)
         if not p:raise HTTPException(401,'Sign in first')
         with connect() as c:
-            return eternal259.standings(c,p,q.mode,q.hero)
+            result=eternal259.standings(c,p,q.mode,q.hero)
+            from marketplace import profile_cards275
+            result['profiles275']=profile_cards275(c,[r[0] for r in result['rows']]+[p],viewer=p,public_only=True)
+            return result
 
     @app.post('/recent-games261')
     def recent(q:RecentGamesQuery):
@@ -283,6 +286,11 @@ def install(app,lookup):
             data=dict(linked=linked,season=season(),photo=photo,name=name,vip_live_until=vip268.access_until(c,p))
             for mode in ('Solo','Team'):
                 data[mode]=eternal259.standings(c,p,mode)
+            from marketplace import profile_cards275
+            profiles=profile_cards275(c,[r[0] for mode in ('Solo','Team') for r in data[mode]['rows']+data[mode]['nearby']]+[p],viewer=p,public_only=True)
+            for mode in ('Solo','Team'):
+                ids={r[0] for r in data[mode]['rows']+data[mode]['nearby']}|{str(p)}
+                data[mode]['profiles275']={k:v for k,v in profiles.items() if k in ids}
             data['eternal']=True
             data['records']=c.execute("""
             WITH series AS (
