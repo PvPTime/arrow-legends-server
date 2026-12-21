@@ -228,6 +228,9 @@ class RankBoard:
         e=self.bonus(slot)
         count+=e*((1,2,1,1),(1,1,2,2),(1,5,2,5),(1,1,1,3),(1,1,1,1),
                   (4,1,1,3),(1,3,1,3),(1,1,3,5),(1,1,1,1),(5,1,1,1))[self.hero][slot]
+        # V276: map the three ultimate tiers to the same durations as Battle AI.
+        if self.hero == 3 and slot == 3:
+            count = 13 if e >= 3 else 9 if e >= 1 else 5
         if self.hero == 1 and slot == 0:
             count = 2*(1+e)
             self.frost_first = None
