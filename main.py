@@ -21,7 +21,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V278 ready'}
+def health(): return {'status':'HOTEM: Arrows V278.1 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -603,6 +603,21 @@ def migrate187():
         migrate_gold(conn)
 
 install_admin(app)
+
+# Lightweight authenticated dashboard bootstrap, independent of the item catalogue.
+# Uses the existing allowlist/session check, not a browser-supplied player identity.
+from fastapi import Cookie, Response
+from administrator import connection as admin_connection, require_admin
+@app.get('/admin/api/session2781')
+def admin_session2781(response: Response, arrow_admin187: str = Cookie(default='')):
+    response.headers['Cache-Control'] = 'no-store'
+    try:
+        with admin_connection() as conn:
+            actor = require_admin(conn, arrow_admin187)
+            return {'player': str(actor)}
+    except psycopg.Error:
+        raise HTTPException(503, 'Administrator service temporarily unavailable') from None
+
 security272.install(app, lookup_player)
 install_payments(app, lookup_player)
 vip268.install(app, lookup_player)
