@@ -29,13 +29,33 @@ LEGACY = (
 )
 
 
+# Default portraits are built into the game, never marketplace purchases.
+# Three old seed listings reuse those exact portraits. Keep their rows and
+# ownership history, but hide/protect them unless a real custom skin was uploaded.
+HERO_NAMES281 = ('Phoenix', 'Glacius', 'Volt', 'Anubis', 'Sylvara', 'Nova',
+                 'Phantom', 'Chronos', 'Titan', 'Seraphina')
+DEFAULT_SKIN_IDS281 = frozenset(
+    id for id, _, category, _, asset in LEGACY
+    if category == 'Hero skins' and asset and asset.startswith('heroes/')
+)
+
+def is_default_skin281(id, details):
+    # An empty ID is the built-in free skin selector; it is never a market row.
+    # Display artwork alone does not change the equipped portrait.
+    return id == '' or (id in DEFAULT_SKIN_IDS281
+                        and not details.get('media') and not details.get('animation'))
+
+def heroes281():
+    return [{'id': i, 'name': name} for i, name in enumerate(HERO_NAMES281)]
+
+
 class Item(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=100)
     description: str = Field(default='', max_length=2000)
     category: str = Field(min_length=1, max_length=64)
     category_slot: str | None = None
-    hero: int | None = Field(default=None, ge=0, le=9, strict=True)
+    hero: int | None = Field(default=None, ge=0, le=len(HERO_NAMES281)-1, strict=True)
     animation: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
     free: bool = False
     rarity: Literal['Common', 'Rare', 'Epic', 'Legendary'] = 'Common'
@@ -120,7 +140,8 @@ def card(id, details, now):
     available = not item.retired and item.published and (not item.release or item.release <= now) and (not item.expires or now < item.expires)
     discount = item.discount if item.discount and item.discount_start <= now < item.discount_end else 0
     result = item.model_dump(mode='json')
-    result.update(id=id, slot=slot_of(item), available=available,
+    default_skin = is_default_skin281(id, details)
+    result.update(id=id, slot=slot_of(item), default_skin=default_skin, available=available and not default_skin,
                   asset=next((row[4] for row in LEGACY if row[0] == id), None),
                   gold_now=None if item.free else max(1, (item.gold * (100 - discount) + 99) // 100),
                   gems_now=max(1, (item.gems * (100 - discount) + 99) // 100) if item.gems and not item.free else None)
@@ -133,7 +154,7 @@ def card(id, details, now):
     return result
 
 
-def catalogue(c, player):
+def catalogue(c, player, *, include_owned_defaults=False):
     now = datetime.now(timezone.utc)
     items = []
     cats={x['name']:x for x in categories259(c)}
@@ -143,6 +164,10 @@ def catalogue(c, player):
         LEFT JOIN arrow_market_sales187 s ON s.player=o.player AND s.item=o.item
         ORDER BY m.id
     """, (player,)):
+        # Existing owners can still render and save old loadouts through the
+        # Royal profile API, but public shop catalogues must not expose defaults.
+        if is_default_skin281(id, details) and not (include_owned_defaults and owned):
+            continue
         item = card(id, details, now)
         item['available'] = item['available'] and cats.get(item['category'],{}).get('enabled',False)
         if item['slot'] != 'title' and (item['available'] or owned):
@@ -186,6 +211,8 @@ def buy(c, player, id, currency, expected=None):
         raise HTTPException(400, 'Invalid currency')
     c.execute('SELECT player FROM arrow_wallet157 WHERE player=%s FOR UPDATE', (player,))
     row = c.execute('SELECT details FROM arrow_market_items187 WHERE id=%s FOR SHARE', (id,)).fetchone()
+    if row and is_default_skin281(id, row[0]):
+        raise HTTPException(400, 'Default hero skins are free and cannot be purchased')
     item = card(id, row[0], datetime.now(timezone.utc)) if row else None
     if c.execute('SELECT 1 FROM arrow_owned157 WHERE player=%s AND item=%s', (player, id)).fetchone():
         raise HTTPException(409, 'Already owned')

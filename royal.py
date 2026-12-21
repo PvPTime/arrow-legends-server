@@ -98,7 +98,7 @@ def install(app, lookup, is_blocked):
                 avatar266 = connection.execute('SELECT picture FROM arrow_avatars WHERE player=%s',(target,)).fetchone()
                 hero_xp278=connection.execute('SELECT xp FROM arrow_xp202 WHERE player=%s AND hero=%s',(target,settings.hero)).fetchone()
                 return dict(hero_xp278=hero_xp278[0] if hero_xp278 else 0,achievements278=[a['name'] for a in stats['objectives'] if a['type']=='Achievement' and a['count']>=a['target']],photo=avatar266[0] if avatar266 else None, skins=public(connection,target),player=str(target), name=name[0] if name else f'Player #{target}', hero=settings.hero,
-                            equipped=settings.equipped, cosmetics=[item for item in catalogue(connection, target) if item['id'] in settings.equipped.values()], level=stats['level'], xp=stats['xp'], prestige=stats.get('prestige',False), wins=stats['wins'], rating=rank[0] if rank else 1000)
+                            equipped=settings.equipped, cosmetics=[item for item in catalogue(connection, target, include_owned_defaults=True) if item['id'] in settings.equipped.values()], level=stats['level'], xp=stats['xp'], prestige=stats.get('prestige',False), wins=stats['wins'], rating=rank[0] if rank else 1000)
 
             ensure(connection, player)
             connection.execute('INSERT INTO arrow_royal182(player) VALUES (%s) ON CONFLICT DO NOTHING', (player,))
@@ -107,7 +107,7 @@ def install(app, lookup, is_blocked):
             ).fetchone()
             settings = Settings.model_validate(stored)
             owned = {item for item, in connection.execute('SELECT item FROM arrow_owned157 WHERE player=%s', (player,))}
-            available = catalogue(connection, player)
+            available = catalogue(connection, player, include_owned_defaults=True)
             cosmetics = [item for item in available if item['owned']]
             music = [item for item in available if item['slot'] == 'music']
             market = {item['id']: item['slot'] for item in cosmetics}

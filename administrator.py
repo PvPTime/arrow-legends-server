@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from marketplace import slot_of, Item, SLOTS, card, categories259
+from marketplace import slot_of, Item, SLOTS, card, categories259, heroes281, is_default_skin281
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).with_name('admin187')
@@ -304,9 +304,9 @@ def install(app):
         with connection() as c:
             actor = require_admin(c, arrow_admin187)
             now = datetime.now(timezone.utc)
-            return {'player': str(actor), 'categories': [x['name'] for x in categories259(c)], 'category_details':categories259(c), 'items': [
+            return {'player': str(actor), 'categories': [x['name'] for x in categories259(c)], 'category_details':categories259(c), 'heroes': heroes281(), 'items': [
                 dict(card(id, details, now), revision=revision)
-                for id, details, revision in c.execute('SELECT id,details,revision FROM arrow_market_items187 ORDER BY id') if details.get('category')!='Titles'
+                for id, details, revision in c.execute('SELECT id,details,revision FROM arrow_market_items187 ORDER BY id') if details.get('category')!='Titles' and not is_default_skin281(id, details)
             ]}
 
     @app.post('/admin/api/categories259')
@@ -327,7 +327,10 @@ def install(app):
             if body.previous:
                 c.execute('UPDATE arrow_market_categories259 SET name=%s,slot=%s,enabled=%s,sort_order=%s,icon=%s,description=%s WHERE name=%s',(*vals,body.previous))
                 if name!=body.previous:
-                    c.execute("""UPDATE arrow_market_items187 SET details=details||jsonb_build_object('category',%s::text,'category_slot',%s::text),revision=revision+1 WHERE details->>'category'=%s""",(name,body.slot,body.previous))
+                    # Keep protected default records unchanged, including on category rename.
+                    for item_id, details in c.execute("SELECT id,details FROM arrow_market_items187 WHERE details->>'category'=%s FOR UPDATE",(body.previous,)).fetchall():
+                        if not is_default_skin281(item_id, details):
+                            c.execute("""UPDATE arrow_market_items187 SET details=details||jsonb_build_object('category',%s::text,'category_slot',%s::text),revision=revision+1 WHERE id=%s""",(name,body.slot,item_id))
             else:
                 c.execute('INSERT INTO arrow_market_categories259(name,slot,enabled,sort_order,icon,description) VALUES(%s,%s,%s,%s,%s,%s)',vals)
             audit(c,actor,'edit category' if body.previous else 'add category',None,None,body.model_dump())
@@ -345,6 +348,15 @@ def install(app):
             if not category or category[0]!=slot_of(body.item):
                 raise HTTPException(400,'Select a registered category and matching equipment slot')
             item = body.item.model_dump(mode='json')
+            previous = None
+            if body.id:
+                previous = c.execute('SELECT details,revision FROM arrow_market_items187 WHERE id=%s FOR UPDATE', (id,)).fetchone()
+                if not previous:
+                    raise HTTPException(404, 'Item not found')
+                if is_default_skin281(id, previous[0]) or is_default_skin281(id, item):
+                    raise HTTPException(403, 'Default hero skins are protected')
+                if previous[1] != body.revision:
+                    raise HTTPException(409, 'Item changed. Reload the item before editing.')
             if body.item.artwork:
                 art=c.execute('SELECT mime FROM arrow_market_media187 WHERE id=%s',(body.item.artwork,)).fetchone()
                 if not art or art[0] not in ('image/png','image/jpeg','image/webp'):
@@ -363,13 +375,7 @@ def install(app):
                 raise HTTPException(400, 'Crimson Inferno belongs to Phoenix')
             if body.item.retired:
                 raise HTTPException(400, 'Use the lifecycle action')
-            previous = None
             if body.id:
-                previous = c.execute('SELECT details,revision FROM arrow_market_items187 WHERE id=%s FOR UPDATE', (id,)).fetchone()
-                if not previous:
-                    raise HTTPException(404, 'Item not found')
-                if previous[1] != body.revision:
-                    raise HTTPException(409, 'Item changed. Reload the item before editing.')
                 if previous[0].get('hero') is not None and previous[0]['hero'] != body.item.hero:
                     raise HTTPException(400, 'Existing skins must retain their hero')
                 if previous[0].get('retired'):
@@ -390,6 +396,8 @@ def install(app):
             if not row:
                 raise HTTPException(404, 'Item not found')
             old, revision = row
+            if is_default_skin281(body.id, old):
+                raise HTTPException(403, 'Default hero skins are protected')
             if revision != body.revision:
                 raise HTTPException(409, 'Item changed. Reload before continuing.')
             if bool(old.get('retired')) == body.retired:
