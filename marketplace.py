@@ -48,6 +48,75 @@ def is_default_skin281(id, details):
 def heroes281():
     return [{'id': i, 'name': name} for i, name in enumerate(HERO_NAMES281)]
 
+# These IDs are reserved permanent cosmetic rewards, never sale listings.
+MASTERY_NAMES282 = (
+    'Infernal Rebirth', 'Absolute Zero', 'Living Storm', 'Judgement of Eternity',
+    'Eternal Bloom', 'Quantum Overdrive', 'Beyond the Veil', 'Time Sovereign',
+    'Worldbreaker', 'Divine Ascension',
+)
+MASTERY_EFFECTS282 = (
+    'Flame wings and rising embers', 'Growing and shattering ice crystals',
+    'Chained lightning', 'Orbiting sacred symbols and swinging scales',
+    'Growing vines and blooming roses', 'Rotating holographic scanners',
+    'Orbiting spectral spirits', 'Moving clockwork and time waves',
+    'Floating rocks and impact shockwaves', 'Unfolding celestial wings and halo',
+)
+MASTERY_ITEMS282 = {f'mastery282_{i}': i for i in range(len(HERO_NAMES281))}
+
+def is_mastery_reward282(id):
+    return id in MASTERY_ITEMS282
+
+def mastery_asset282(hero):
+    return f'mastery282/{HERO_NAMES281[hero].lower()}.webp'
+
+def migrate_mastery_rewards282(c):
+    """Seed rewards, grant existing qualifying accounts, and grant future
+    rewards atomically with verified hero XP changes. Never remove ownership."""
+    from prestige203 import hero_threshold
+    threshold = int(hero_threshold(30))
+    if threshold <= 0:
+        raise RuntimeError('Invalid hero mastery threshold')
+    c.execute('SELECT pg_advisory_xact_lock(282001)')
+    # Store as an unpublished normal frame row for existing equipment joins.
+    # Only the server-managed reward code can issue these IDs.
+    for id, hero in MASTERY_ITEMS282.items():
+        item = Item(name=MASTERY_NAMES282[hero], category='Profile frames',
+                    hero=hero, description=f'{HERO_NAMES281[hero]} · Level 30 mastery reward · {MASTERY_EFFECTS282[hero]}',
+                    gold=1, free=False, rarity='Legendary', published=False)
+        c.execute('INSERT INTO arrow_market_items187(id,details) VALUES (%s,%s) ON CONFLICT DO NOTHING',
+                  (id, Jsonb(item.model_dump(mode='json'))))
+    # XP is server-owned; neither browser practice levels nor account XP qualify.
+    # The threshold comes from the same curve as abilities and hero levels.
+    # Inline only a validated integer from our own code into the SQL function.
+    c.execute(f"""
+        CREATE OR REPLACE FUNCTION arrow_grant_mastery282() RETURNS trigger AS $mastery$
+        BEGIN
+            IF NEW.hero BETWEEN 0 AND 9 AND NEW.xp >= {threshold} THEN
+                INSERT INTO arrow_owned157(player,item)
+                VALUES (NEW.player,'mastery282_' || NEW.hero::text)
+                ON CONFLICT DO NOTHING;
+            END IF;
+            RETURN NEW;
+        END;
+        $mastery$ LANGUAGE plpgsql;
+    """)
+    c.execute('DROP TRIGGER IF EXISTS arrow_mastery_reward282 ON arrow_xp202')
+    c.execute("""CREATE TRIGGER arrow_mastery_reward282
+        AFTER INSERT OR UPDATE OF xp ON arrow_xp202
+        FOR EACH ROW EXECUTE FUNCTION arrow_grant_mastery282()""")
+    c.execute("""INSERT INTO arrow_owned157(player,item)
+        SELECT player,'mastery282_' || hero::text FROM arrow_xp202
+        WHERE hero BETWEEN 0 AND 9 AND xp >= %s ON CONFLICT DO NOTHING""", (threshold,))
+
+def mastery_reward_status282(c, player, owned):
+    from prestige203 import hero_threshold
+    threshold = int(hero_threshold(30))
+    xp = dict(c.execute('SELECT hero,xp FROM arrow_xp202 WHERE player=%s', (player,)))
+    return [dict(id=id, hero=hero, hero_name=HERO_NAMES281[hero], name=MASTERY_NAMES282[hero],
+                 effect=MASTERY_EFFECTS282[hero], asset=mastery_asset282(hero), slot='frame',
+                 rarity='Ascended', level=30, xp=xp.get(hero,0), target_xp=threshold,
+                 owned=id in owned) for id,hero in MASTERY_ITEMS282.items()]
+
 
 class Item(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -151,6 +220,12 @@ def card(id, details, now):
         result['asset'] = 'skins/'+id+'.webp'
     if result['hero'] is None:
         result['hero'] = {'inferno_phoenix':0,'dark_anubis':3,'eternal_skin':9}.get(id)
+    if is_mastery_reward282(id):
+        hero = MASTERY_ITEMS282[id]
+        result.update(name=MASTERY_NAMES282[hero], hero=hero, slot='frame',
+                      asset=mastery_asset282(hero), rarity='Ascended',
+                      reward=True, reward_level=30, available=False, featured=False,
+                      free=False, gold=None, gems=None, gold_now=None, gems_now=None)
     return result
 
 
@@ -166,6 +241,8 @@ def catalogue(c, player, *, include_owned_defaults=False):
     """, (player,)):
         # Existing owners can still render and save old loadouts through the
         # Royal profile API, but public shop catalogues must not expose defaults.
+        if is_mastery_reward282(id) and not (include_owned_defaults and owned):
+            continue
         if is_default_skin281(id, details) and not (include_owned_defaults and owned):
             continue
         item = card(id, details, now)
@@ -207,6 +284,8 @@ def profile_cards275(c, players, viewer=None, public_only=False):
 
 
 def buy(c, player, id, currency, expected=None):
+    if is_mastery_reward282(id):
+        raise HTTPException(400, 'Mastery borders are earned at hero level 30 and cannot be purchased')
     if currency not in ('gold', 'gems'):
         raise HTTPException(400, 'Invalid currency')
     c.execute('SELECT player FROM arrow_wallet157 WHERE player=%s FOR UPDATE', (player,))

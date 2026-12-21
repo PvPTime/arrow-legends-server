@@ -11,7 +11,7 @@ from ranked import award, install as install_ranked
 from team import install as install_team_routes
 from royal import install as install_royal, migrate as migrate_royal
 from ranked import schema as ranked_schema
-from marketplace import migrate as migrate_market, profile_cards275
+from marketplace import migrate as migrate_market, profile_cards275, migrate_mastery_rewards282
 from administrator import install as install_admin
 from payments import install as install_payments, migrate as migrate_gold
 from ranked_play import RankBoard, ranked_board
@@ -22,7 +22,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V281 ready'}
+def health(): return {'status':'HOTEM: Arrows V282 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -651,6 +651,7 @@ def migrate187():
         intelligence.migrate(conn)
         vip268.migrate(conn)
         migrate_gold(conn)
+        migrate_mastery_rewards282(conn)
 
 install_admin(app)
 

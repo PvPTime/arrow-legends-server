@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from marketplace import slot_of, Item, SLOTS, card, categories259, heroes281, is_default_skin281
+from marketplace import slot_of, Item, SLOTS, card, categories259, heroes281, is_default_skin281, is_mastery_reward282
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).with_name('admin187')
@@ -306,7 +306,7 @@ def install(app):
             now = datetime.now(timezone.utc)
             return {'player': str(actor), 'categories': [x['name'] for x in categories259(c)], 'category_details':categories259(c), 'heroes': heroes281(), 'items': [
                 dict(card(id, details, now), revision=revision)
-                for id, details, revision in c.execute('SELECT id,details,revision FROM arrow_market_items187 ORDER BY id') if details.get('category')!='Titles' and not is_default_skin281(id, details)
+                for id, details, revision in c.execute('SELECT id,details,revision FROM arrow_market_items187 ORDER BY id') if details.get('category')!='Titles' and not is_default_skin281(id, details) and not is_mastery_reward282(id)
             ]}
 
     @app.post('/admin/api/categories259')
@@ -329,7 +329,7 @@ def install(app):
                 if name!=body.previous:
                     # Keep protected default records unchanged, including on category rename.
                     for item_id, details in c.execute("SELECT id,details FROM arrow_market_items187 WHERE details->>'category'=%s FOR UPDATE",(body.previous,)).fetchall():
-                        if not is_default_skin281(item_id, details):
+                        if not is_default_skin281(item_id, details) and not is_mastery_reward282(item_id):
                             c.execute("""UPDATE arrow_market_items187 SET details=details||jsonb_build_object('category',%s::text,'category_slot',%s::text),revision=revision+1 WHERE id=%s""",(name,body.slot,item_id))
             else:
                 c.execute('INSERT INTO arrow_market_categories259(name,slot,enabled,sort_order,icon,description) VALUES(%s,%s,%s,%s,%s,%s)',vals)
@@ -341,6 +341,8 @@ def install(app):
         with connection() as c:
             actor = require_admin(c, arrow_admin187)
             id = body.id or secrets.token_hex(16)
+            if is_mastery_reward282(id):
+                raise HTTPException(403, 'Hero mastery rewards are permanent and cannot be edited')
             if body.item.category == "Titles":
                 raise HTTPException(400, "Titles are retired")
             c.execute('SELECT pg_advisory_xact_lock(259002)')
@@ -396,6 +398,8 @@ def install(app):
             if not row:
                 raise HTTPException(404, 'Item not found')
             old, revision = row
+            if is_mastery_reward282(body.id):
+                raise HTTPException(403, 'Hero mastery rewards cannot be removed or restored through the shop')
             if is_default_skin281(body.id, old):
                 raise HTTPException(403, 'Default hero skins are protected')
             if revision != body.revision:

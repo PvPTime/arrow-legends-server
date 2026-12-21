@@ -11,7 +11,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from ranked import ensure, season
-from marketplace import LEGACY, catalogue
+from marketplace import LEGACY, catalogue, mastery_reward_status282
 
 FREE_BACKGROUNDS = {"royalGrid220": "Royal Tactical Grid"}
 
@@ -145,4 +145,6 @@ def install(app, lookup, is_blocked):
             for objective in stats['objectives']:
                 objective['claimed'] = objective['id'] in claims
             return dict(player=str(player), revision=revision, settings=settings.model_dump(),
-                        owned=sorted(owned), cosmetics=cosmetics, music=music, gold=gold, gems=gems, **stats)
+                        owned=sorted(owned), cosmetics=cosmetics, music=music,
+                        mastery_rewards282=mastery_reward_status282(connection,player,owned),
+                        gold=gold, gems=gems, **stats)
