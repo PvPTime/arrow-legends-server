@@ -22,6 +22,23 @@ function storedSection260() {
 }
 const requestedSection260 = shortcuts260.get(location.hash.slice(1)) || storedSection260();
 let context, selected = sections.includes(requestedSection260) ? requestedSection260 : sections[0], generation = 0;
+let marketCategory281='', marketHero281='';
+const marketSections281=new Set(['Manage items','Deleted items','Currency pricing','Discounts','Scheduled releases','Limited editions']);
+const fallbackHeroes281=['Phoenix','Glacius','Volt','Anubis','Sylvara','Nova','Phantom','Chronos','Titan','Seraphina'];
+const heroes281=()=>Array.isArray(context?.heroes)?context.heroes:fallbackHeroes281.map((name,id)=>({name,id}));
+const defaultSkin281=item=>item?.default_skin===true||item?.id===''||
+    (['inferno_phoenix','dark_anubis','eternal_skin'].includes(item?.id)&&!item.media&&!item.animation);
+const heroCategory281=category=>context?.category_details?.some(c=>c.name===category&&c.slot==='skin');
+try {
+    marketCategory281=sessionStorage.getItem('hotemAdminMarketCategory281')||'';
+    marketHero281=sessionStorage.getItem('hotemAdminMarketHero281')||'';
+} catch {}
+function rememberMarket281(){
+    try{
+        sessionStorage.setItem('hotemAdminMarketCategory281',marketCategory281);
+        sessionStorage.setItem('hotemAdminMarketHero281',marketHero281);
+    }catch{}
+}
 
 function node(parent, tag, text) {
     const element = document.createElement(tag);
@@ -105,7 +122,8 @@ function card(parent, item) {
     if (item.media) media(box, '/market187/media/' + item.media, item.slot === 'music');
     else if (item.asset) media(box, game + 'assets/' + item.asset, false);
     node(box, 'p', item.description);
-    node(box, 'p', item.category + ' · ' + item.rarity);
+    const heroName=item.slot==='skin'?heroes281().find(h=>h.id===item.hero)?.name:null;
+    node(box, 'p', item.category + (heroName?' · '+heroName:'') + ' · ' + item.rarity);
     const price = (old, current, label) => old === current ? current + ' ' + label : old + ' → ' + current + ' ' + label;
     node(box, 'p', item.free?'Free':price(item.gold,item.gold_now,'Gold')+(item.gems_now!=null?' · '+price(item.gems,item.gems_now,'Gems'):''));
     return box;
@@ -118,6 +136,7 @@ function local(date) {
 }
 
 async function lifecycle(item, retired) {
+    if(defaultSkin281(item))throw Error('Default hero skins are protected.');
     if (!confirm(retired ? `Delete ${item.name} from the marketplace? Existing owners keep access.` : `Restore ${item.name} as unpublished?`)) return;
     await api('item-lifecycle', {id: item.id, revision: item.revision, retired});
     await show(retired ? 'Deleted items' : 'Manage items');
@@ -125,9 +144,12 @@ async function lifecycle(item, retired) {
 }
 
 function editor(item = {}) {
+    if(item.id!==undefined&&defaultSkin281(item))throw Error('Default hero skins are protected.');
+    const returnSection=marketSections281.has(selected)?selected:'Manage items';
     discardPreview();
     generation++;
     view.replaceChildren();
+    action(view,'‹ Back to items',()=>show(returnSection));
     node(view, 'h2', item.id ? 'Edit ' + item.name : 'Add new item');
     const form = node(view, 'form');
     const fields = node(form, 'div');
@@ -162,9 +184,20 @@ function editor(item = {}) {
     name.maxLength = 100;
     const description = field('Description', 'textarea', '', item.description);
     description.maxLength = 2000;
-    const category = select('Category', context.categories, context.categories.includes(item.category)?item.category:context.categories[0]);
+    const category = select('Category', context.categories, context.categories.includes(item.category)?item.category:context.categories.includes(marketCategory281)?marketCategory281:context.categories[0]);
     action(form,'Manage categories',()=>show('Manage categories'));
-    const hero = select('Hero', ['None','Phoenix','Glacius','Volt','Anubis','Sylvara','Nova','Phantom','Chronos','Titan','Seraphina'], ['None','Phoenix','Glacius','Volt','Anubis','Sylvara','Nova','Phantom','Chronos','Titan','Seraphina'][(item.hero??-1)+1]);
+    const hero = field('Hero','select');
+    hero.add(new Option('None',''));heroes281().forEach(h=>hero.add(new Option(h.name,String(h.id))));
+    hero.value=item.hero!=null?String(item.hero):!item.id&&heroCategory281(category.value)?marketHero281:'';
+    const syncHero281=()=>{
+        const skin=heroCategory281(category.value);
+        hero.parentElement.hidden=!skin;
+        hero.required=skin&&!item.id;
+        // Existing hero associations must be preserved by the server.
+        hero.disabled=!!item.id&&item.hero!=null;
+        if(!skin&&!item.id)hero.value='';
+    };
+    category.addEventListener('change',syncHero281);syncHero281();
     const animation = field('Animation media ID (optional)','input','text',item.animation||'');
     const animationUpload=field('Upload animation (GIF, WebP or PNG)','input','file');
     animationUpload.accept='image/gif,image/webp,image/png';
@@ -196,7 +229,7 @@ function editor(item = {}) {
     const details = () => ({name: name.value, description: description.value, category: category.value,
         category_slot: context.category_details.find(c=>c.name===category.value)?.slot||null,
         artwork:removeArtwork.checked?null:item.artwork||null,
-        hero: hero.selectedIndex?hero.selectedIndex-1:null, animation:animation.value.trim()||null, free:free.checked,
+        hero: hero.value===''?null:Number(hero.value), animation:animation.value.trim()||null, free:free.checked,
         rarity: rarity.value, media: remove.checked ? null : item.media || null, gold: free.checked?1:Number(gold.value),
         gems: gemsAllowed.checked ? Number(gems.value) : null, published: published.checked, featured: featured.checked,
         release: instant(release), expires: instant(expires), discount: Number(discount.value),
@@ -209,7 +242,7 @@ function editor(item = {}) {
         const data = details();
         const now = new Date().toISOString();
         const factor = data.discount && data.discount_start <= now && now < data.discount_end ? (100 - data.discount) / 100 : 1;
-        const box = card(preview, {...data, slot: data.category === 'Music and soundtracks' ? 'music' : '',
+        const box = card(preview, {...data, slot: data.category_slot||'',
             asset: item.asset, gold_now: Math.ceil(data.gold * factor), gems_now: Math.ceil(data.gems * factor)});
         const selectedPicture=artwork.files[0]||upload.files[0];
         if(selectedPicture){objectUrl=URL.createObjectURL(selectedPicture);media(box,objectUrl,!artwork.files[0]&&/\.mp3$/i.test(selectedPicture.name));}
@@ -236,7 +269,7 @@ function editor(item = {}) {
             }
             await api('items', {id: item.id, revision: item.revision || 0, item: data});
             discardPreview();
-            await show('Manage items');
+            await show(returnSection);
             statusLine.textContent = 'Item saved.';
         } catch (error) { statusLine.textContent = error.message; }
         finally { save.disabled = false; }
@@ -346,7 +379,8 @@ async function show(section, cursor, playerFilter = '') {
         if (section === 'Dashboard') {
             const data = await api('items');
             if (request !== generation) return;
-            node(view, 'p', data.items.filter(item => item.available).length + ' of ' + data.items.length + ' items on sale');
+            const marketItems=data.items.filter(item=>!defaultSkin281(item));
+            node(view, 'p', marketItems.filter(item => item.available).length + ' of ' + marketItems.length + ' items on sale');
         }
         const period = section === 'Dashboard' ? 'day' : cursor || 'day';
         const stats = await api('stats?period=' + period);
@@ -366,13 +400,29 @@ async function show(section, cursor, playerFilter = '') {
     if (request !== generation) return;
     context = data;
     if(section==='Manage categories'){categoryManager(data);return;}
-    const categoryFilter=node(view,'select');categoryFilter.setAttribute('aria-label','Filter by category');categoryFilter.add(new Option('All categories',''));data.categories.forEach(c=>categoryFilter.add(new Option(c,c)));categoryFilter.value=cursor||'';categoryFilter.onchange=()=>show(section,categoryFilter.value);
+    if(cursor!==undefined)marketCategory281=cursor||'';
+    if(!data.categories.includes(marketCategory281))marketCategory281='';
+    if(!heroes281().some(h=>String(h.id)===marketHero281))marketHero281='';
+    const filterRow=node(view,'div');filterRow.className='fields marketFilters281';
+    const categoryLabel=node(filterRow,'label','Category');
+    const categoryFilter=node(categoryLabel,'select');categoryFilter.setAttribute('aria-label','Filter by category');categoryFilter.add(new Option('All categories',''));data.categories.forEach(c=>categoryFilter.add(new Option(c,c)));
+    categoryFilter.value=marketCategory281;
+    const heroLabel=node(filterRow,'label','Hero');
+    const heroFilter=node(heroLabel,'select');heroFilter.setAttribute('aria-label','Filter hero skins by hero');
+    heroFilter.add(new Option('All heroes',''));heroes281().forEach(h=>heroFilter.add(new Option(h.name,String(h.id))));
+    heroFilter.value=marketHero281;
     const grid = node(view, 'div');
     grid.className = 'cards';
     const filters = {'Discounts': 'discount', 'Scheduled releases': 'release', 'Limited editions': 'expires'};
     const filter = filters[section];
     if (filter) action(view, 'Manage all items', () => show('Manage items'));
-    for (const item of data.items.filter(item => Boolean(item.retired) === (section === 'Deleted items') && (!filter || item[filter]) && (!cursor||item.category===cursor))) {
+    function drawItems281(){
+        const skinCategory=heroCategory281(marketCategory281);
+        heroLabel.hidden=!skinCategory;
+        grid.replaceChildren();
+        for (const item of data.items.filter(item => !defaultSkin281(item)&&Boolean(item.retired) === (section === 'Deleted items') &&
+            (!filter || item[filter]) && (!marketCategory281||item.category===marketCategory281)&&
+            (!skinCategory||marketHero281===''||String(item.hero)===marketHero281))) {
         const box = card(grid, item);
         node(box, 'p', item.retired ? 'Deleted — owners retain access' : item.available && data.category_details.find(c=>c.name===item.category)?.enabled ? 'On sale' : item.published ? 'Outside availability window' : 'Hidden');
         if (item.release) node(box, 'p', 'Release: ' + new Date(item.release).toLocaleString());
@@ -385,7 +435,11 @@ async function show(section, cursor, playerFilter = '') {
             action(controls, 'Delete item', () => lifecycle(item, true)).className = 'danger';
         }
     }
-    if (!grid.children.length) node(grid, 'p', 'No items in this section.');
+        if (!grid.children.length) node(grid, 'p', 'No items in this section.');
+    }
+    categoryFilter.onchange=()=>{marketCategory281=categoryFilter.value;rememberMarket281();drawItems281();};
+    heroFilter.onchange=()=>{marketHero281=heroFilter.value;rememberMarket281();drawItems281();};
+    drawItems281();
 }
 
 async function open() {
