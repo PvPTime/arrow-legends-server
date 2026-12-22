@@ -15,7 +15,7 @@ with gzip.open(Path(__file__).with_name('ranked_boards.json.gz'), 'rt') as sourc
 # Level-one abilities, in game hero order. A target may take multiple taps.
 SKILLS = (
     (('burn', 1), ('release', 2), ('shield', 1), ('passive', 0)),
-    (('frostlink215', 2), ('shield', 1), ('hint', 3), ('pass', 3)),
+    (('frostlink215', 2), ('shield', 1), ('hint', 3), ('pass', 1)),
     (('force', 1), ('hint', 5), ('guard_release', 4), ('release', 5)),
     (('soul', 1), ('judgement', 2), ('shield', 1), ('immune', 5)),
     (('heal', 1), ('force', 1), ('long_hint', 2), ('restore', 1)),
@@ -235,6 +235,10 @@ class RankBoard:
         # V276: map the three ultimate tiers to the same durations as Battle AI.
         if self.hero == 3 and slot == 3:
             count = 13 if e >= 3 else 9 if e >= 1 else 5
+        if self.hero == 1 and slot == 2:
+            count = {0: 3, 1: 4, 2: 5, 4: 6}[e]
+        if self.hero == 1 and slot == 3:
+            count = {0: 1, 1: 2, 3: 3}[e]
         if self.hero == 1 and slot == 0:
             count = 2*(1+e)
             self.frost_first = None
@@ -307,7 +311,7 @@ class RankBoard:
             if mode == 'shadow_hunt':
                 self.shadow_charge234 = True
         if self.hero==5 and slot==0:self.shields[slot]+=min(2,e)
-        if (self.hero, slot) in ((4,2),(5,0),(7,2),(6,1),(8,2)):
+        if (self.hero, slot) in ((1,2),(4,2),(5,0),(7,2),(6,1),(8,2)):
             self.permanent_hints.update(hints)
         self.used[slot] = True
         return ('Choose an arrow' if self.pending else 'Ability activated'), hints
