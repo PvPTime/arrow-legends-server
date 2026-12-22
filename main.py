@@ -22,7 +22,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V282 ready'}
+def health(): return {'status':'HOTEM: Arrows V285 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -34,7 +34,9 @@ async def prepare_rank_round(room, winner=None, replay=False):
     puzzle, blockers = series279.board_for(room,room['round'])
     room['rank_id'] = secrets.token_hex(12)
     room['boards'] = {role: intelligence.MeasuredBoard(puzzle, blockers, hero) for role, hero in room['heroes'].items()}
-    profiles=await run_in_threadpool(mastery202.read,room['players'])
+    if room['round']==1 or not room.get('profiles285'):
+        room['profiles285']=await run_in_threadpool(mastery202.read,room['players'])
+    profiles=room['profiles285']
     for role,account,player in zip(('host','guest'),profiles,room['players']):
         mastery202.equip(room['boards'][role],account)
         room['boards'][role].player278=str(player)
@@ -45,7 +47,7 @@ async def prepare_rank_round(room, winner=None, replay=False):
                  puzzle=puzzle, rank_id=room['rank_id'], winner=winner,
                  remaining=max(0, room['deadline']-time.time()), timed=room['round']==1, best_of=3,unranked_replay=bool(room.get('unranked_replay')))
     for role in ('host', 'guest'):
-        await room[role].send_json(dict(event, hero=room['heroes'][role],xp=room['boards'][role].xp, rival=room['boards']['guest' if role=='host' else 'host'].public(time.monotonic())))
+        await room[role].send_json(dict(event, hero=room['heroes'][role],xp=room['boards'][role].xp,powers285=room['boards'][role].powers285(), rival=room['boards']['guest' if role=='host' else 'host'].public(time.monotonic())))
 
 
 async def finish_round(room, winner, forfeit=False, reason='standard'):

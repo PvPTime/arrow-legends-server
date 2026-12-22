@@ -54,12 +54,14 @@ def new_board(room):
 
 from prestige203 import hero_threshold as threshold216
 
-def power_bonus216(xp, slot, choices=None):
+def power_bonus216(xp, slot, choices=None, ultimate=None):
     schedule = ((4,16,30),(7,19,30),(10,22,30),(13,30))
     tier = sum(xp >= threshold216(n) for n in schedule[slot])
     if slot != 3 and choices is not None and xp < threshold216(30):
         budget=sum(xp>=threshold216(n) for n in (4,7,10,16,19,22))
         tier=min(3,choices[:budget].count(slot))
+    if slot == 3 and ultimate is not None:
+        tier=min(tier,max(0,ultimate-1))
     return ((0,1,3) if slot == 3 else (0,1,2,4))[tier]
 
 
@@ -203,7 +205,10 @@ class RankBoard:
         return 'Collision · one life lost', []
 
     def bonus(self,slot):
-        return power_bonus216(self.xp, slot, getattr(self,"choices217",None))
+        return power_bonus216(self.xp, slot, getattr(self,"choices217",None), None if self.battle_level237 is not None else getattr(self,"ultimate285",None))
+
+    def powers285(self):
+        return [1+self.bonus(i) for i in range(4)]
 
     def nova_threshold247(self):
         return {0:22, 1:19, 2:16, 4:13}[self.bonus(2)]

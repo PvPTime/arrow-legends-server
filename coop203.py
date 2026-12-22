@@ -100,7 +100,7 @@ class Party:
     async def load(self,p):
         i=self.people.index(p)
         b=self.boards[i]
-        await self.send(p,type='board',seat=i,puzzle=self.puzzle,hero=b.hero,xp=b.xp,round=1,score=[0,0],
+        await self.send(p,type='board',seat=i,puzzle=self.puzzle,hero=b.hero,xp=b.xp,powers285=b.powers285(),round=1,score=[0,0],
                         difficulty=self.diff,code=self.code,battle_level237=b.battle_level237)
         if b.sequence:await self.send(p,**b.snapshot(clock()),seq=b.sequence)
         if self.phase=='end':await self.send(p,**self.result,combos234=self.combos234)

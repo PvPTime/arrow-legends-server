@@ -56,7 +56,7 @@ class Series:
 
     async def board(self,p):
         await self.send(p,type='board',players=self.players,seat=self.players.index(p),puzzle=self.puzzle,
-                        hero=self.heroes[p],xp=self.boards[p].xp,round=1+sum(self.score),score=self.score,timed=sum(self.score)==0,best_of=3,profiles275=self.profiles275 if not self.playing else {})
+                        hero=self.heroes[p],xp=self.boards[p].xp,powers285=self.boards[p].powers285(),round=1+sum(self.score),score=self.score,timed=sum(self.score)==0,best_of=3,profiles275=self.profiles275 if not self.playing else {})
         b=self.boards[p]
         if b.sequence:await self.send(p,**b.snapshot(clock()),seq=b.sequence)
 
