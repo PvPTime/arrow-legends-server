@@ -7,6 +7,7 @@ from itertools import combinations
 from time import monotonic as clock
 from fastapi import WebSocket, WebSocketDisconnect
 import series279
+import streak288
 from intelligence import MeasuredBoard,settle
 
 class Series:
@@ -28,6 +29,7 @@ class Series:
         self.done=False
         self.started=False
         self.profiles275={}
+        self.streaks288={}
         self.setup()
 
     def setup(self):
@@ -35,6 +37,7 @@ class Series:
         self.boards={p:MeasuredBoard(self.puzzle,blocks,self.heroes[p]) for p in self.players}
         for p,b in self.boards.items():
             b.player278=str(p)
+            b.streak288=self.streaks288.get(str(p),0)
             if p in self.accounts279:mastery202.equip(b,self.accounts279[p])
         self.ready=set()
         self.playing=False
@@ -90,12 +93,16 @@ class Series:
             except Exception:
                 logging.exception('Team settlement failed')
                 message='Could not save this match'
+        streaks={}
+        if rated:
+            try:streaks=await asyncio.to_thread(streak288.settle,self.key,'Team',{p:win is not None and i//2==win for i,p in enumerate(self.players)} if win is not None else {p:False for p in quitters})
+            except Exception:logging.exception('Team streak save failed')
         combos=[series279.combine(self.combos279[p]) for p in self.players] if all(self.combos279.values()) else None
         if combos:
             await asyncio.to_thread(combo234.save_match,'Ranked',self.players,combos)
         for i,p in enumerate(self.players):
             payload={'combo234':combos[i]} if combos else {}
-            await self.send(p,type='end',winner=win,message=message,score=self.score,rated=rated,round_details=self.round_results279[-1] if self.round_results279 else None,**payload)
+            await self.send(p,type='end',winner=win,message=message,score=self.score,rated=rated,round_details=self.round_results279[-1] if self.round_results279 else None,players288=self.players,cards288=self.profiles275,heroes288=self.heroes,names288={p:b.name for p,b in self.boards.items()},streaks288=streaks,**payload)
             self.active.pop(p,None)
 
     async def resolve(self,side,reason='standard'):
@@ -113,16 +120,20 @@ class Series:
         self.between279=True
         self.playing=False
         self.deadline=clock()+45
+        self.next_ready288=set();self.next_event288=asyncio.Event()
         for p in self.players:
-            await self.send(p,type='round_result',score=self.score,**details)
+            await self.send(p,type='round_result',score=self.score,remaining=10,players288=self.players,cards288=self.profiles275,heroes288=self.heroes,names288={p:b.name for p,b in self.boards.items()},streaks288=self.streaks288,**details)
         # Keep the room lock free for disconnects and leave requests.
         async def advance():
-            await asyncio.sleep(4)
+            try:await asyncio.wait_for(self.next_event288.wait(),10)
+            except asyncio.TimeoutError:pass
             async with self.lock:
                 if self.done:return
                 self.between279=False
                 self.setup()
                 for p in self.players:await self.board(p)
+                self.ready=set(self.players)
+                self.start_if_ready()
                 await self.status()
         asyncio.create_task(advance())
 
@@ -162,7 +173,11 @@ class Series:
             if m.get('type')=='leave':
                 await self.finish('Player left',quitters=[p])
                 return
-            if self.between279:return
+            if self.between279:
+                if m.get("type")=="round_ready288":
+                    self.next_ready288.add(p)
+                    if len(self.next_ready288)==4:self.next_event288.set()
+                return
             if not self.playing:
                 if m.get('type')!='ready' or clock()>=self.deadline:return
                 self.ready.add(p)
@@ -237,6 +252,8 @@ def install(app,lookup,party,compatible,profile_cards=None):
             mastery202.equip(room.boards[p],account)
         if profile_cards:
             room.profiles275=await asyncio.to_thread(profile_cards,group,True)
+        room.streaks288=await asyncio.to_thread(streak288.load,group,"Team")
+        for p,b in room.boards.items():b.streak288=room.streaks288.get(str(p),0)
         active.update(dict.fromkeys(group,room))
         async with room.lock:
             for p in group:await room.board(p)

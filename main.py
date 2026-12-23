@@ -16,13 +16,14 @@ from administrator import install as install_admin
 from payments import install as install_payments, migrate as migrate_gold
 from ranked_play import RankBoard, ranked_board
 import series279
+import streak288
 from competitive224 import check_catalog
 app=FastAPI()
 rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V285 ready'}
+def health(): return {'status':'HOTEM: Arrows V288 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -36,19 +37,37 @@ async def prepare_rank_round(room, winner=None, replay=False):
     room['boards'] = {role: intelligence.MeasuredBoard(puzzle, blockers, hero) for role, hero in room['heroes'].items()}
     if room['round']==1 or not room.get('profiles285'):
         room['profiles285']=await run_in_threadpool(mastery202.read,room['players'])
+        room['streaks288']=await run_in_threadpool(streak288.load,room['players'],'Solo')
+        room['cards288']=await run_in_threadpool(match_profiles275,room['players'],True)
     profiles=room['profiles285']
     for role,account,player in zip(('host','guest'),profiles,room['players']):
         mastery202.equip(room['boards'][role],account)
         room['boards'][role].player278=str(player)
+        room['boards'][role].streak288=room.get('streaks288',{}).get(str(player),0)
     if room.get('phase')=='closed':return
     room.update(phase='ready', ready=set(), deadline=time.time()+30)
     room['timeout'] = asyncio.create_task(ready_timeout(room))
     event = dict(type='rank_board', level=room['level'], round=room['round'], score=room['score'],
                  puzzle=puzzle, rank_id=room['rank_id'], winner=winner,
-                 remaining=max(0, room['deadline']-time.time()), timed=room['round']==1, best_of=3,unranked_replay=bool(room.get('unranked_replay')))
+                 remaining=max(0, room['deadline']-time.time()), timed=room['round']==1, best_of=3,unranked_replay=bool(room.get('unranked_replay')),cards288=room.get('cards288',{}),streaks288=room.get('streaks288',{}),players288=room['players'])
     for role in ('host', 'guest'):
         await room[role].send_json(dict(event, hero=room['heroes'][role],xp=room['boards'][role].xp,powers285=room['boards'][role].powers285(), rival=room['boards']['guest' if role=='host' else 'host'].public(time.monotonic())))
 
+
+async def start_round288(room):
+    room['phase']='playing';room['started']=time.time();room['progress']={}
+    if room.get('timeout') and room['timeout'] is not asyncio.current_task(): room['timeout'].cancel()
+    room.setdefault('match_id',secrets.token_hex(16))
+    if room.get('auto'):
+        if not room.get('series_started'):room['series_started']=room['started']
+        if room['round']==1:
+            room['round_deadline279']=time.monotonic()+60
+            room['timeout']=asyncio.create_task(timed_round279(room,room['rank_id']))
+    for seat,rival in (('host','guest'),('guest','host')):
+        event={'type':'go','round':room.get('round',1),'score':room.get('score')}
+        if room.get('auto'):
+            event.update(timed=room['round']==1,remaining=max(0,room.get('round_deadline279',0)-time.monotonic()) if room['round']==1 else None,rank_id=room['rank_id'],opponent=room['boards'][rival].public(time.monotonic()))
+        await room[seat].send_json(event)
 
 async def finish_round(room, winner, forfeit=False, reason='standard'):
     if room.get('settled279') or room.get('phase')=='closed':return
@@ -71,13 +90,21 @@ async def finish_round(room, winner, forfeit=False, reason='standard'):
         if not complete:
             event=dict(type='round_result',winner=winner,score=room['score'],**{k:v for k,v in details.items() if k!='winner'})
             room['phase']='between'
+            room['between288']=asyncio.Event();room['next_ready288']=set()
+            event.update(remaining=10,rank_id=room['rank_id'],players288=room['players'],cards288=room.get('cards288',{}),streaks288=room.get('streaks288',{}),heroes288=room['heroes'],names288={seat:board.name for seat,board in room['boards'].items()})
             for seat in ('host','guest'):
                 try:await room[seat].send_json(event)
                 except (WebSocketDisconnect,RuntimeError,OSError):pass
-            await asyncio.sleep(4)
-            if room['phase']!='between':return
-            if winner is not None:room['round']+=1
-            await prepare_rank_round(room,winner)
+            async def advance288():
+                try:await asyncio.wait_for(room['between288'].wait(),10)
+                except asyncio.TimeoutError:pass
+                if room['phase']!='between':return
+                if winner is not None:room['round']+=1
+                await prepare_rank_round(room,winner)
+                if room['phase']=='ready':
+                    room['ready']={'host','guest'}
+                    await start_round288(room)
+            room['timeout']=asyncio.create_task(advance288())
             return
     room['settled279']=True
     room.setdefault('match_id',secrets.token_hex(16))
@@ -87,7 +114,8 @@ async def finish_round(room, winner, forfeit=False, reason='standard'):
         room['progress']=dict(room.get('progress',{}),series279=room.get('series_results',[]),score279=room['score'])
         room['started']=room.get('series_started') or room['started']
     result=dict(type='result',winner=winner,score=room.get('score'),double_loss=winner is None,forfeit=forfeit,unranked_replay=bool(room.get('unranked_replay')),**{k:v for k,v in details.items() if k!='winner'})
-    await run_in_threadpool(save_match,dict(room),winner or 'both_loss')
+    saved=await run_in_threadpool(save_match,dict(room),winner or 'both_loss')
+    if ranked:result.update(players288=room['players'],cards288=room.get('cards288',{}),heroes288=room['heroes'],names288={seat:board.name for seat,board in room.get('boards',{}).items()},streaks288=(saved or {}).get('streaks',{}),rated=bool((saved or {}).get('rated')))
     combos={}
     if ranked and not room.get('unranked_replay') and room.get('series_combos'):
         combos={seat:series279.combine(rows) for seat,rows in room['series_combos'].items()}
@@ -189,22 +217,13 @@ async def socket(ws:WebSocket):
                 if room.get('timeout'): room['timeout'].cancel()
                 room['timeout']=asyncio.create_task(ready_timeout(room))
                 await broadcast_ready(room)
+            elif t=='round_ready288' and phase=='between' and m.get('rank_id')==room.get('rank_id'):
+                room['next_ready288'].add(role)
+                if len(room['next_ready288'])==2:room['between288'].set()
             elif t=='ready' and phase=='ready' and time.time()<room['deadline'] and (not room.get('auto') or m.get('rank_id')==room['rank_id']):
                 room['ready'].add(role)
                 if len(room['ready'])==2:
-                    room['phase']='playing';room['started']=time.time();room['progress']={}
-                    if room.get('timeout'): room['timeout'].cancel()
-                    room.setdefault('match_id',secrets.token_hex(16))
-                    if room.get('auto'):
-                        if not room.get('series_started'):room['series_started']=room['started']
-                        if room['round']==1:
-                            room['round_deadline279']=time.monotonic()+60
-                            room['timeout']=asyncio.create_task(timed_round279(room,room['rank_id']))
-                    for seat,rival in (('host','guest'),('guest','host')):
-                        event={'type':'go','round':room.get('round',1),'score':room.get('score')}
-                        if room.get('auto'):
-                            event.update(timed=room['round']==1,remaining=max(0,room.get('round_deadline279',0)-time.monotonic()) if room['round']==1 else None,rank_id=room['rank_id'],opponent=room['boards'][rival].public(time.monotonic()))
-                        await room[seat].send_json(event)
+                    await start_round288(room)
                 else: await broadcast_ready(room)
             elif t=='rank_move' and room.get('auto') and phase=='playing' and m.get('rank_id')==room['rank_id']:
                 board=room['boards'][role]
@@ -439,9 +458,14 @@ def save_match(room,winner):
                 reward_room['score']={seat:int(seat==winner) for seat in ('host','guest')}
                 reward_room['rank_cleared']=set(room.get('rank_cleared',()))|{winner}
             changes=award(c,reward_room,winner) or {}
-            if room.get('analytics') and not room.get('abandoned') and c.execute('SELECT 1 FROM arrow_rank_events157 WHERE id=%s',(room['match_id'],)).fetchone():
+            rated=bool(c.execute('SELECT 1 FROM arrow_rank_events157 WHERE id=%s',(room['match_id'],)).fetchone())
+            streaks={}
+            if rated and not room.get('unranked_replay') and not room.get('abandoned'):
+                streaks=streak288.record(c,room['match_id'],'Solo',{a:winner=='host',b:winner=='guest'})
+            if room.get('analytics') and not room.get('abandoned') and rated:
                 for role,p in zip(('host','guest'),(a,b)):
                     intelligence.record(c,p,'Solo',room['match_id'],room['heroes'][role],role==winner,room['analytics'][role],changes.get(role))
+            return {'rated':rated,'streaks':streaks}
     except Exception:
         import logging;logging.exception('Match history write failed')
 class SocialRequest(BaseModel):
@@ -612,7 +636,10 @@ def match_avatars156(a,b):
 def match_profiles275(players, public_only=False):
     try:
         with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=5) as c:
-            return profile_cards275(c,players,public_only=public_only)
+            cards=profile_cards275(c,players,public_only=public_only)
+            for p,pic in c.execute("SELECT a.player,a.picture FROM arrow_avatars a JOIN arrow_royal182 r ON r.player=a.player WHERE a.player=ANY(%s) AND (NOT %s OR r.settings->>'public'='true')",(list(map(int,players)),public_only)):
+                cards.setdefault(str(p),{})['picture']=pic
+            return cards
     except (psycopg.Error,KeyError):
         return {}
 

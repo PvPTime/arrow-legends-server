@@ -16,14 +16,14 @@ with gzip.open(Path(__file__).with_name('ranked_boards.json.gz'), 'rt') as sourc
 SKILLS = (
     (('burn', 1), ('release', 2), ('shield', 1), ('passive', 0)),
     (('frostlink215', 2), ('shield', 1), ('hint', 3), ('pass', 1)),
-    (('force', 1), ('hint', 5), ('guard_release', 4), ('release', 5)),
+    (('force', 1), ('hint', 3), ('shield', 1), ('release', 5)),
     (('soul', 1), ('judgement', 2), ('shield', 1), ('immune', 5)),
     (('heal', 1), ('force', 1), ('long_hint', 2), ('restore', 1)),
-    (('hint', 4), ('force', 1), ('nova_battery247', 0), ('release', 5)),
-    (('force', 2), ('shadow_hunt', 2), ('guard_force', 2), ('void_portal', 3)),
+    (('hint', 1), ('force', 1), ('nova_battery247', 0), ('release', 5)),
+    (('force', 2), ('shadow_hunt', 2), ('spectral_recovery', 4), ('void_portal', 3)),
     (('second_chance', 0), ('heal', 1), ('hint', 3), ('frozen212', 1)),
     (('shield', 2), ('area', 2), ('long_hint', 3), ('area', 3)),
-    (('hint', 5), ('shield', 2), ('force', 1), ('life_release', 1)),
+    (('hint', 3), ('shield', 2), ('force', 1), ('life_release', 1)),
 )
 
 
@@ -77,6 +77,7 @@ class RankBoard:
         self.lives = 3
         self.recoveries = 0
         self.recover_until = 0
+        self.next_recovery288 = 5
         self.shields = [0, 0, 0, 0]
         self.used = [False] * 4
         self.collisions = set()
@@ -253,19 +254,19 @@ class RankBoard:
             mode, count = "frozen212", 2+e
         if self.hero == 4 and slot == 2:
             count = 2+e
-        # V240: Level 30 only; preserve the Level 1 kit.
-        if self.hero == 2 and e >= 3 and slot == 0:
-            count = 3  # Lightning Strike: 5 -> 3 (40% reduction).
-        if self.hero == 2 and e >= 3 and slot == 2:
-            count = 4  # Thunderstorm: 7 -> 4 (approx. 40% reduction).
-        if self.hero == 2 and slot == 3 and e >= 3:
-            if now - self.match_started240 < 12:
-                return 'Chain Lightning recharging · available after 12 seconds', []
-            count = 4  # Initial arrow plus at most three chained arrows.
-        if self.hero == 5 and slot == 3 and e >= 3:
-            count = 9  # Reduced System Override offensive output.
-        if self.hero == 5 and slot == 0:
-            count = {0:4, 1:6, 2:8, 4:10}[e]
+        normal={0:1,1:2,2:3,4:4}
+        if self.hero==2:
+            if slot==0:count=min(3,1+e)
+            if slot==1:count=normal[e]+2
+            if slot==2:count=normal[e]
+            if slot==3:
+                if e==3 and now-self.match_started240<12:return 'Chain Lightning recharging · available after 12 seconds', []
+                count={0:5,1:8,3:4}[e]
+        if self.hero==5:
+            if slot==0:count=normal[e]
+            if slot==3:count={0:5,1:8,3:9}[e]
+        if self.hero==6 and slot==2:count=5-normal[e]
+        if self.hero==9 and slot==0:count=normal[e]+2
         hints = []
         if mode == 'passive':
             return 'Rebirth activates automatically', []
@@ -284,6 +285,8 @@ class RankBoard:
             if mode == 'release' and slot != 3 and not self.safe(now):
                 return 'No clear arrows', []
             self.release(count, now)
+        elif mode == 'spectral_recovery':
+            self.next_recovery288 = count
         elif mode == 'shield':
             self.shields[slot] += count
         elif mode == 'soul':
@@ -315,8 +318,9 @@ class RankBoard:
                 return 'No eligible arrows', []
             if mode == 'shadow_hunt':
                 self.shadow_charge234 = True
+        if self.hero==2 and slot==1:self.vision.update(hints)
         if self.hero==5 and slot==0:self.shields[slot]+=min(2,e)
-        if (self.hero, slot) in ((1,2),(4,2),(5,0),(7,2),(6,1),(8,2)):
+        if (self.hero, slot) in ((1,2),(4,2),(5,0),(7,2),(6,1),(8,2),(9,0)):
             self.permanent_hints.update(hints)
         self.used[slot] = True
         return ('Choose an arrow' if self.pending else 'Ability activated'), hints
@@ -339,12 +343,14 @@ class RankBoard:
                     if arrow in self.alive: self.remove(arrow, now)
         if result and not self.lives and self.alive and self.recoveries < 2:
             self.recoveries += 1
-            self.recover_until = now + 5
-            result = ('Hero recovery · 5 seconds', [])
+            duration=self.next_recovery288
+            self.next_recovery288=5
+            self.recover_until = now + duration
+            result = (f'Hero recovery · {duration} seconds', [])
         if result and self.hero == 2 and self.used[1]:
             # Count each marked arrow once, even after it leaves the board.
-            remaining = SKILLS[2][1][1]+5*self.bonus(1) - len(self.vision)
-            if remaining:
+            remaining = {0:3,1:4,2:5,4:6}[self.bonus(1)] - len(self.vision)
+            if remaining>0:
                 candidates = [i for i in self.safe(now) if i not in self.vision]
                 self.vision.update(candidates[:remaining])
         return result
@@ -399,7 +405,7 @@ class RankBoard:
         return 'Move unavailable', []
 
     def public(self, now):
-        return dict(hero=self.hero,xp=self.xp,name=self.name,player278=getattr(self,'player278',None),skin232=getattr(self,'skin232',None), vip_live_until=getattr(self,'vip_live_until',0), alive=sorted(self.alive), left=len(self.alive),
+        return dict(hero=self.hero,xp=self.xp,name=self.name,streak288=getattr(self,'streak288',0),player278=getattr(self,'player278',None),skin232=getattr(self,'skin232',None), vip_live_until=getattr(self,'vip_live_until',0), alive=sorted(self.alive), left=len(self.alive),
                     lives=self.lives, recovery=max(0,self.recover_until-now), recoveries=self.recoveries, shield=sum(self.shields), immune=self.immune_until > now, immuneMs266=max(0,self.immune_until-now)*1000)
 
     def snapshot(self, now, notice='', hints=()):
