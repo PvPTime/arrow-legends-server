@@ -6,6 +6,7 @@ import time
 import logging
 from typing import Literal
 import requests
+import playbilling289
 import psycopg
 from psycopg.rows import dict_row
 from fastapi import HTTPException, Request
@@ -100,7 +101,7 @@ def launch_mode(c):
     return 'closed' if emergency_closed() else stored_mode(c)
 
 def checkout_allowed(c, player):
-    if not config():return False
+    if not config() or playbilling289.vip_blocked(c,player):return False
     from security272 import is_tester
     if is_tester(c,player):return False
     mode=launch_mode(c)
@@ -110,7 +111,9 @@ def access_until(c, player):
     """Use only the independently verified live ledger. Checkout can close without removing paid access."""
     row = c.execute("""SELECT max(paid_until) AS expiry FROM arrow_vip_attempt268 WHERE player=%s
         AND status IN ('active','past_due') AND paid_until>%s""", (player,int(time.time()))).fetchone()
-    return int((row['expiry'] if isinstance(row,dict) else row[0]) or 0)
+    stripe_expiry=int((row['expiry'] if isinstance(row,dict) else row[0]) or 0)
+    play=playbilling289.entitlement(c,player)
+    return max(stripe_expiry,play['paid_until'] if play else 0)
 
 def active(c,player):
     return bool(access_until(c,player))
@@ -186,6 +189,7 @@ def is_open(row):
 def reserve(c,player,plan):
     """Serialize reservations. Commit before creating the remote Checkout session."""
     lock(c)
+    if playbilling289.vip_blocked(c,player):raise HTTPException(409,"Manage your Google Play VIP first")
     row=last_row(c,player)
     if is_open(row):
         if row['plan']!=plan:raise HTTPException(409,'You already have a different subscription or pending checkout. Manage or cancel it first.')
@@ -311,7 +315,7 @@ def reconcile(c,row):
 
 def get_state(c,player):
     row=last_row(c,player)
-    return dict(mode='live',checkout_mode=launch_mode(c),configured=bool(config()),
+    state=dict(mode='live',checkout_mode=launch_mode(c),configured=bool(config()),
         checkout_available=bool(checkout_allowed(c,player)),owner=owner(c,player),linked=linked(c,player),
         active=bool(row and row['status'] in ('active','past_due') and row['paid_until']>int(time.time())),
         status=row['status'] if row else 'none',plan=row['plan'] if row else None,
@@ -320,6 +324,11 @@ def get_state(c,player):
         pending=bool(row and row['status'] in ('reserved','open')),
         founding_left=founding_left(c),
         founding_used=bool(c.execute("SELECT 1 FROM arrow_vip_attempt268 WHERE player=%s AND plan='founding' AND ever_paid",(player,)).fetchone()))
+    play=playbilling289.entitlement(c,player)
+    if play and (not state['active'] or play['paid_until']>state['paid_until']):
+        state.update(active=True,status='active',plan=play['sku'].removeprefix('hotem_vip_'),paid_until=play['paid_until'],billing_provider='google_play',cancel_at_end=play['state']=='SUBSCRIPTION_STATE_CANCELED',checkout_available=False)
+    else:state['billing_provider']='stripe' if state['active'] else None
+    return state
 
 def process_event(c,event):
     checked(event)

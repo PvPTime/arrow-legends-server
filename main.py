@@ -1,4 +1,5 @@
 import play273
+import playbilling289
 import security272
 import combo234
 import vip268
@@ -679,6 +680,7 @@ def migrate187():
         migrate_market(conn)
         intelligence.migrate(conn)
         vip268.migrate(conn)
+        playbilling289.migrate(conn)
         migrate_gold(conn)
         migrate_mastery_rewards282(conn)
 
@@ -701,6 +703,7 @@ def admin_session2781(response: Response, arrow_admin187: str = Cookie(default='
 security272.install(app, lookup_player)
 install_payments(app, lookup_player)
 vip268.install(app, lookup_player)
+playbilling289.install(app, lookup_player)
 intelligence.install(app, lookup_player)
 team189.install(app, lookup_play, team_party_players, can_pair, match_profiles275)
 intelligence.practice(app,lookup_play)
