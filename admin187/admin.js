@@ -415,18 +415,18 @@ async function show(section, cursor, playerFilter = '') {
         const history = section === 'Activity history';
         if (!history) {
             const form = node(view, 'form'); form.className = 'playerSearch260';
-            const label = node(form, 'label', 'Find player by ID');
-            const input = node(label, 'input'); input.type='text';input.inputMode='numeric';
-            input.pattern='[1-9][0-9]{0,18}';input.placeholder='Player ID';input.value=playerFilter;
+            const label = node(form, 'label', 'Find player by ID, username or email');
+            const input = node(label, 'input'); input.type='search';input.maxLength=254;
+            input.placeholder='Player ID, username or email';input.value=playerFilter;
             const submit=node(form,'button','Search');submit.type='submit';
             form.onsubmit=e=>{e.preventDefault(); const id=input.value.trim(); show(section,0,id).catch(error=>{statusLine.textContent=error.message;});};
             action(form,'Show all players',()=>show(section));
         }
         const query = new URLSearchParams({after:String(cursor||0)});
-        if(playerFilter)query.set('player',playerFilter);
+        if(playerFilter)query.set('q',playerFilter);
         const rows = await api(history ? 'activity' + (cursor ? '?before=' + cursor : '') : 'players?' + query.toString());
         if (request !== generation) return;
-        for (const [id, a, b, c, d, e, f] of rows) {
+        for (const [id, a, b, c, d, e, f, reviewer, disabled] of rows) {
             const box = node(view, 'article');
             if (history) {
                 node(box, 'h3', b + (c ? ' · ' + c : ''));
@@ -438,12 +438,15 @@ async function show(section, cursor, playerFilter = '') {
                     node(changes, 'pre', JSON.stringify({previous: d, current: e}, null, 2));
                 }
             } else {
-                node(box, 'h3', (a || 'Player') + ' #' + id);
-                node(box, 'p', (b ? 'Google linked' : 'Guest') + ' · ' + c + ' Gold · ' + d + ' Gems');
+                node(box, 'h3', (e || a || 'Player') + ' · Player #' + id);
+                const accountType = reviewer ? 'Google Play reviewer' : [b ? 'Google linked' : '', e ? 'HOTEM account' : ''].filter(Boolean).join(' + ') || 'Guest';
+                node(box, 'p', accountType + (disabled ? ' · Password login disabled' : '') + ' · ' + c + ' Gold · ' + d + ' Gems');
+                if(f)node(box,'p',f);
+                if(a&&e&&a!==e)node(box,'p','Profile: '+a);
             }
         }
         if (!rows.length) node(view, 'p', 'No entries.');
-        if (rows.length === 100 && !playerFilter) action(view, 'Next page', () => show(section, rows.at(-1)[0]));
+        if (rows.length === 100) action(view, 'Next page', () => show(section, rows.at(-1)[0], playerFilter));
         if (cursor) action(view, 'First page', () => show(section,0,playerFilter));
         return;
     }
