@@ -66,6 +66,8 @@ class Auth291(unittest.TestCase):
                 account('register',{'token':guest,'username':'new_player','email':'new@example.com'})
                 new=account('complete',{'token':guest,'code':sent['new@example.com','register'],'password':pw})
                 self.assertTrue(new['hotem_linked']);self.assertFalse(new['google_linked']);self.assertIsNone(main.lookup_player(guest))
+                import vip268
+                with psycopg.connect(dsn) as c:self.assertTrue(vip268.linked(c,new['player_id']))
                 with patch('google.oauth2.id_token.verify_oauth2_token',return_value={'sub':'new-player-google'}):
                     self.assertTrue(post('/account/google',{'token':new['token'],'credential':'google-test','mode':'link'})['google_linked'])
                 # Reset does not remove Google identity or old Google session.
@@ -77,6 +79,12 @@ class Auth291(unittest.TestCase):
                 client.cookies.clear()
                 r=account('login',{'identifier':reviewer['username'],'password':reviewer['password']},headers={'Origin':beta})
                 self.assertTrue(r['reviewer']);self.assertTrue(r['linked'])
+                self.assertEqual(client.get('/admin/static/dialog293.js').status_code,200)
+                self.assertTrue(post('/vip268/status',{'token':r['token'],'refresh':False})['reviewer'])
+                review_gold=post('/market187/payment-config',{'token':r['token']})
+                self.assertTrue(review_gold['reviewer']);self.assertFalse(review_gold['enabled'])
+                with psycopg.connect(dsn) as c:
+                    self.assertFalse(vip268.active(c,r['player_id']));self.assertFalse(vip268.linked(c,r['player_id']))
                 with psycopg.connect(dsn) as c:self.assertTrue(security272.is_tester(c,r['player_id']))
                 post('/account/google',{'token':r['token'],'credential':'google-test','mode':'link'},403)
                 self.assertEqual(client.get('/admin/api/hotem291',headers={'Origin':beta}).status_code,403)
