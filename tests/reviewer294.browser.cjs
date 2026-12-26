@@ -8,6 +8,10 @@ const root=path.resolve(__dirname,'../admin187');
   if(p.startsWith('/admin/api/')){
     const send=data=>{r.setHeader('Content-Type','application/json');r.end(JSON.stringify(data));};
     if(p.endsWith('/session2781'))return send({player:'6'});
+    if(p.endsWith('/players')){
+      const rows=[['6','Owner',true,275,99,null,null,null,null],['86',null,false,0,0,'hotemtest','test@example.com',false,false],['89',null,false,0,0,'google_reviewer',null,true,false],['90',null,false,0,0,null,null,null,null]];
+      const filter=req.searchParams.get('q')||'';return send(rows.filter(row=>!filter||[row[0],row[5],row[6]].some(v=>v?.includes(filter))));
+    }
     if(p.endsWith('/hotem291'))return send([{username:'google_reviewer',player_id:'89',reviewer:true,disabled:false}]);
     if(p.endsWith('/hotem291/manage')||p.endsWith('/hotem291/reviewer')){
       let data='';q.on('data',x=>data+=x);q.on('end',()=>{
@@ -49,6 +53,14 @@ const root=path.resolve(__dirname,'../admin187');
   assert.equal(await popup.getByLabel('New password').inputValue(),'Cd45rZ8');
   await popup.getByRole('button',{name:'Done — clear password'}).click();await popup.waitFor({state:'detached'});
   assert.equal(created,1);
+  await page.getByRole('button',{name:'Player accounts',exact:true}).click();
+  await page.getByRole('heading',{name:'google_reviewer · Player #89'}).waitFor();
+  await page.getByText('Google Play reviewer · 0 Gold · 0 Gems').waitFor();
+  await page.getByText('HOTEM account · 0 Gold · 0 Gems').waitFor();
+  const search=page.getByRole('searchbox');await search.fill('test@example.com');
+  await page.getByRole('button',{name:'Search',exact:true}).click();
+  await page.getByRole('heading',{name:'hotemtest · Player #86'}).waitFor();
+  assert.equal(await page.getByRole('heading',{name:'google_reviewer · Player #89'}).count(),0);
   console.log('Reviewer confirmation, cancellation, copy controls, secret removal and creation passed.');
  }finally{if(browser)await browser.close();server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

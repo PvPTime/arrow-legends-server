@@ -106,6 +106,20 @@ class Auth291(unittest.TestCase):
                 client.cookies.set('arrow_admin187','admin-test')
                 self.assertEqual(len(reviewer['password']),7)
                 self.assertFalse(any(x in '0O1Il' for x in reviewer['password']))
+                # V295: read classification from existing HOTEM rows, not Google status alone.
+                for query, expected_id, expected_name in [('play_reviewer',reviewer['player_id'],'play_reviewer'),('NEW@EXAMPLE.COM',new['player_id'],'new_player'),(str(p),str(p),'legacy_player')]:
+                    response=client.get('/admin/api/players',params={'q':query})
+                    self.assertEqual(response.status_code,200,response.text)
+                    rows=response.json()
+                    self.assertEqual(len(rows),1)
+                    self.assertEqual((rows[0][0],rows[0][5]),(str(expected_id),expected_name))
+                    if expected_name=='play_reviewer':
+                        self.assertFalse(rows[0][2]);self.assertTrue(rows[0][7]);self.assertFalse(rows[0][8])
+                self.assertEqual(client.get('/admin/api/players',params={'q':'no-such-user-295'}).json(),[])
+                self.assertEqual(client.get('/admin/api/players',params={'player':p}).json()[0][3:5],[100,200])
+                client.cookies.clear()
+                self.assertEqual(client.get('/admin/api/players',params={'q':'play_reviewer'}).status_code,401)
+                client.cookies.set('arrow_admin187','admin-test')
                 rotated=post('/admin/api/hotem291/manage',{'player_id':r['player_id'],'action':'rotate_reviewer'})
                 self.assertEqual(len(rotated['password']),7);self.assertNotEqual(rotated['password'],reviewer['password'])
                 self.assertIsNone(main.lookup_player(r['token']))

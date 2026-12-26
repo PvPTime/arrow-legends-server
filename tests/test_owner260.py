@@ -51,7 +51,7 @@ class FixtureDB:
         if 'SELECT count(*) FROM arrow_market_items187' in sql:return Rows([(9,)])
         if 'SELECT count(*) FROM arrow_market_activity187' in sql:return Rows([(7,)])
         if 'SELECT a.player_id::text' in sql:
-            after,player,again=params
+            after,player,again,search,*_=params
             assert player==again
             return Rows([(str(p),'Player',bool(g),0,0) for p,g in self.accounts.items()
                          if p>after and (player is None or p==player)])
