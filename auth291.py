@@ -23,6 +23,53 @@ def migrate(c):
     c.execute("""CREATE TABLE IF NOT EXISTS arrow_hotem_rates291 (
       bucket TEXT PRIMARY KEY, started TIMESTAMPTZ NOT NULL DEFAULT now(), hits INT NOT NULL)""")
 
+    c.execute("""CREATE TABLE IF NOT EXISTS arrow_hotem_login294 (
+      bucket TEXT PRIMARY KEY, failures INT NOT NULL DEFAULT 0 CHECK(failures BETWEEN 0 AND 3),
+      locked_until TIMESTAMPTZ, updated TIMESTAMPTZ NOT NULL DEFAULT now())""")
+    c.execute("CREATE INDEX IF NOT EXISTS arrow_hotem_login294_updated ON arrow_hotem_login294(updated)")
+
+# Dedicated non-admin reviewer credentials. Existing passwords are never changed
+# until an administrator explicitly rotates them.
+REVIEWER_ALPHABET='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+def reviewer_password():
+    while True:
+        pw=''.join(secrets.choice(REVIEWER_ALPHABET) for _ in range(7))
+        if any(x.isupper() for x in pw) and any(x.islower() for x in pw) and any(x.isdigit() for x in pw):
+            return pw
+
+def login_bucket(player_id,ident=''):
+    return 'player:'+str(player_id) if player_id is not None else 'unknown:'+digest(ident)
+
+def login_locked(seconds=300):
+    seconds=max(1,min(300,int(seconds)))
+    minutes=(seconds+59)//60
+    return HTTPException(429,f'Too many unsuccessful sign-in attempts. Please try again in {minutes} minute'+('s' if minutes!=1 else '')+'.',headers={'Retry-After':str(seconds)})
+
+def login_guard(c,bucket):
+    # The row lock spans verification, failure recording, and issuing a session.
+    # Account aliases share the same bucket; unknown identifiers get the same response.
+    c.execute("INSERT INTO arrow_hotem_login294(bucket) VALUES(%s) ON CONFLICT DO NOTHING",(bucket,))
+    failures,locked,seconds=c.execute("""SELECT failures,locked_until,
+      COALESCE(GREATEST(0,ceil(extract(epoch FROM locked_until-clock_timestamp())))::int,0)
+      FROM arrow_hotem_login294 WHERE bucket=%s FOR UPDATE""",(bucket,)).fetchone()
+    if seconds>0: raise login_locked(seconds)
+    if locked is not None:
+        c.execute("UPDATE arrow_hotem_login294 SET failures=0,locked_until=NULL,updated=clock_timestamp() WHERE bucket=%s",(bucket,))
+        failures=0
+    return failures
+
+def login_failure(c,bucket,failures):
+    failures+=1
+    c.execute("""UPDATE arrow_hotem_login294 SET failures=%s,updated=clock_timestamp(),
+      locked_until=CASE WHEN %s>=3 THEN clock_timestamp()+interval '5 minutes' ELSE NULL END WHERE bucket=%s""",(failures,failures,bucket))
+    # Commit failed attempts before raising (otherwise connection context rolls back).
+    c.commit()
+    if failures>=3: raise login_locked()
+    raise HTTPException(401,'Invalid sign-in details')
+
+def clear_login(c,player_id):
+    c.execute("DELETE FROM arrow_hotem_login294 WHERE bucket=%s",(login_bucket(player_id),))
+
 def permanent(alias='a'):
     return f"({alias}.google_sub IS NOT NULL OR EXISTS (SELECT 1 FROM arrow_hotem_auth291 h WHERE h.player_id={alias}.player_id AND NOT h.disabled))"
 
@@ -184,11 +231,22 @@ def install(app,find_account):
         except psycopg.errors.UniqueViolation: raise HTTPException(409,'Username or email already registered')
     @app.post('/account/hotem/login')
     def login(q:Login,request:Request):
-        ident=clean_email(q.identifier);rate(request,'login',ident)
+        ident=clean_email(q.identifier)
+        # Independent durable request ceiling protects against many account guesses.
+        # Use the actual peer address, not client-supplied forwarding headers.
+        ip=request.client.host if request.client else 'unknown'
+        rate(request,'login294-ip',ip,40,5)
         with connection() as c:
+            c.execute("""DELETE FROM arrow_hotem_login294 WHERE bucket IN
+               (SELECT bucket FROM arrow_hotem_login294 WHERE updated<now()-interval '1 day'
+                AND (bucket LIKE 'unknown:%' OR locked_until IS NOT NULL)
+                LIMIT 100 FOR UPDATE SKIP LOCKED)""")
             r=c.execute('SELECT player_id,password_hash,disabled FROM arrow_hotem_auth291 WHERE username=%s OR email=%s FOR UPDATE',(ident,ident)).fetchone()
+            bucket=login_bucket(r[0] if r else None,ident)
+            failures=login_guard(c,bucket)
             ok=verify(q.password,r[1] if r else DUMMY)
-            if not r or not ok or r[2]: raise HTTPException(401,'Invalid sign-in details')
+            if not r or not ok or r[2]: login_failure(c,bucket,failures)
+            clear_login(c,r[0])
             return issue(c,r[0])
     def recovery_email(e,short_code=False):
         # Respond identically regardless of account existence or SMTP outcome.
@@ -212,6 +270,7 @@ def install(app,find_account):
             p,u,e=take(c,code,'reset',email)
             r=c.execute('UPDATE arrow_hotem_auth291 SET password_hash=%s WHERE player_id=%s AND email=%s AND NOT disabled AND NOT reviewer RETURNING player_id',(ph,p,e)).fetchone()
             if not r: raise HTTPException(400,'Invalid or expired code')
+            clear_login(c,p)
             c.execute('UPDATE arrow_hotem_sessions291 SET revoked=true WHERE player_id=%s',(p,))
         return {'ok':True}
     @app.post('/account/hotem/accept-invite')
@@ -247,7 +306,7 @@ def install(app,find_account):
     def admin_reviewer(q:Reviewer,arrow_admin187:str=Cookie(default='')):
         u=q.username.strip().lower()
         if not re.fullmatch(r'[a-z0-9_]{3,24}',u): raise HTTPException(422,'Invalid username')
-        pw=secrets.token_urlsafe(24);ph=password_hash(pw)
+        pw=reviewer_password();ph=password_hash(pw)
         try:
             with connection() as c:
                 actor=require_admin(c,arrow_admin187);p=new_player(c)
@@ -268,8 +327,9 @@ def install(app,find_account):
                 c.execute('UPDATE arrow_hotem_auth291 SET disabled=%s WHERE player_id=%s',(q.action=='disable',q.player_id))
             if q.action=='rotate_reviewer':
                 if not r[0]: raise HTTPException(400,'Only reviewer passwords may be generated by admin')
-                pw=secrets.token_urlsafe(24)
+                pw=reviewer_password()
                 c.execute('UPDATE arrow_hotem_auth291 SET password_hash=%s WHERE player_id=%s',(password_hash(pw),q.player_id));result['password']=pw
+                clear_login(c,q.player_id)
             if q.action!='enable':
                 c.execute('UPDATE arrow_hotem_sessions291 SET revoked=true WHERE player_id=%s',(q.player_id,))
             audit(c,actor,'hotem291_'+q.action,str(q.player_id))
