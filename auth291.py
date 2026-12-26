@@ -33,7 +33,7 @@ def identity(c,p):
                 hotem_linked=bool(r[1] and not r[3]),username=r[1] if not r[3] else None,reviewer=bool(r[2]))
 
 def password_hash(p):
-    if not 12<=len(p)<=128: raise HTTPException(422,'Password must contain 12–128 characters')
+    if not 6<=len(p)<=128: raise HTTPException(422,'Password must contain 6–128 characters')
     salt=secrets.token_hex(16)
     return salt+':'+hashlib.scrypt(p.encode(),salt=bytes.fromhex(salt),n=32768,r=8,p=1,maxmem=64*1024*1024).hex()
 DUMMY='00'*16+':'+'00'*64
@@ -42,17 +42,17 @@ def verify(p,stored):
     result=hashlib.scrypt(p.encode(),salt=bytes.fromhex(s),n=32768,r=8,p=1,maxmem=64*1024*1024).hex()
     return hmac.compare_digest(result,h)
 
-def rate(request,scope,identifier,limit=6):
+def rate(request,scope,identifier,limit=6,minutes=15):
     ip=request.client.host if request.client else 'unknown'
     # No client-controlled forwarded IP. Limits persist across workers.
     with connection() as c:
         for value,cap in [(scope+':ip:'+ip,40),(scope+':id:'+identifier,limit)]:
             r=c.execute("""INSERT INTO arrow_hotem_rates291(bucket,hits) VALUES(%s,1)
-              ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN arrow_hotem_rates291.started<now()-interval '15 minutes' THEN 1 ELSE arrow_hotem_rates291.hits+1 END,
-              started=CASE WHEN arrow_hotem_rates291.started<now()-interval '15 minutes' THEN now() ELSE arrow_hotem_rates291.started END RETURNING hits""",(digest(value),)).fetchone()
+              ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN arrow_hotem_rates291.started<now()-(%s * interval '1 minute') THEN 1 ELSE arrow_hotem_rates291.hits+1 END,
+              started=CASE WHEN arrow_hotem_rates291.started<now()-(%s * interval '1 minute') THEN now() ELSE arrow_hotem_rates291.started END RETURNING hits""",(digest(value),minutes,minutes)).fetchone()
             if r[0]>cap:
                 c.commit()
-                raise HTTPException(429,'Too many requests. Try again in 15 minutes.')
+                raise HTTPException(429,f'Too many requests. Try again in {minutes} minutes.')
         c.execute("DELETE FROM arrow_hotem_rates291 WHERE started<now()-interval '1 day'")
 
 def email_name(username,email):
@@ -93,17 +93,44 @@ def send_email(email,code,purpose):
                 smtp.send_message(msg)
     except Exception: raise HTTPException(503,'Email delivery temporarily unavailable') from None
 
-def challenge(c,purpose,p,u,e):
-    code=secrets.token_hex(16)
+def code_digest(code,purpose,email):
+    # Domain-separated keyed digest prevents offline guessing from a database dump.
+    # Existing DATABASE_URL contains the database credential; an independent secret
+    # can optionally be configured. Changing it invalidates pending short codes only.
+    key=os.getenv('HOTEM_CODE_SECRET') or os.environ['DATABASE_URL']
+    return hmac.new(key.encode(), ('hotem292\0'+purpose+'\0'+email+'\0'+code).encode(),hashlib.sha256).hexdigest()
+
+def challenge(c,purpose,p,u,e,short_code=False):
     c.execute('SELECT pg_advisory_xact_lock(hashtext(%s)::bigint)',('hotem291:'+purpose+':'+e,))
     c.execute("DELETE FROM arrow_hotem_challenges291 WHERE expires<now()-interval '1 day'")
     c.execute("UPDATE arrow_hotem_challenges291 SET used=true WHERE purpose=%s AND email=%s AND NOT used",(purpose,e))
-    c.execute("INSERT INTO arrow_hotem_challenges291(digest,purpose,player_id,username,email) VALUES(%s,%s,%s,%s,%s)",(digest(code),purpose,p,u,e))
+    # Keep compatibility with V291 clients and existing long-code invitations.
+    for _ in range(20):
+        code=f'{secrets.randbelow(1_000_000):06d}' if short_code else secrets.token_hex(16)
+        d=code_digest(code,purpose,e) if short_code else digest(code)
+        inserted=c.execute("INSERT INTO arrow_hotem_challenges291(digest,purpose,player_id,username,email) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(digest) DO NOTHING RETURNING digest",(d,purpose,p,u,e)).fetchone()
+        if inserted: break
+    else: raise HTTPException(503,'Unable to issue a code. Try again.')
     send_email(e,code,purpose)
 
-def take(c,code,purpose):
+def code_scope(q,request,purpose):
+    code=q.code.strip().lower(); email=(q.email or '').strip().lower()
+    if re.fullmatch(r'[0-9]{6}',code):
+        if not email or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):
+            raise HTTPException(422,'Enter the email address that received the code')
+        # All guesses for this recipient/purpose share the same durable bucket.
+        # A 30-minute window is longer than the 20-minute challenge lifetime.
+        rate(request,'code292:'+purpose,email,6,30)
+    elif re.fullmatch(r'[0-9a-f]{32}',code):
+        rate(request,'legacy-code291:'+purpose,email or digest(code),6,30)
+    else: raise HTTPException(400,'Invalid or expired code')
+    return code,email
+
+def take(c,code,purpose,email=''):
+    short=bool(re.fullmatch(r'[0-9]{6}',code))
+    d=code_digest(code,purpose,email) if short else digest(code)
     r=c.execute("""UPDATE arrow_hotem_challenges291 SET used=true WHERE digest=%s AND purpose=%s
-      AND NOT used AND expires>now() RETURNING player_id,username,email""",(digest(code.strip().lower()),purpose)).fetchone()
+      AND (%s='' OR email=%s) AND NOT used AND expires>now() RETURNING player_id,username,email""",(d,purpose,email,email)).fetchone()
     if not r: raise HTTPException(400,'Invalid or expired code')
     return r
 
@@ -116,12 +143,12 @@ def new_player(c):
     return c.execute('INSERT INTO arrow_guest_accounts(credential_hash) VALUES(%s) RETURNING player_id',(digest(secrets.token_hex(32)),)).fetchone()[0]
 
 class Token(BaseModel): token:str=Field(pattern=r'^[0-9a-f]{64}$')
-class Register(Token): username:str=Field(max_length=24); email:str=Field(max_length=254)
-class Code(BaseModel): code:str=Field(max_length=64); password:str=Field(max_length=128)
+class Register(Token): username:str=Field(max_length=24); email:str=Field(max_length=254); short_code:bool=False
+class Code(BaseModel): code:str=Field(max_length=64); password:str=Field(max_length=128); email:str=Field(default="",max_length=254)
 class Complete(Code,Token): pass
 class Login(BaseModel): identifier:str=Field(max_length=254); password:str=Field(max_length=128)
-class Email(BaseModel): email:str=Field(max_length=254)
-class Invite(BaseModel): username:str=Field(max_length=24); email:str=Field(max_length=254)
+class Email(BaseModel): email:str=Field(max_length=254); short_code:bool=False
+class Invite(BaseModel): username:str=Field(max_length=24); email:str=Field(max_length=254); short_code:bool=False
 class Reviewer(BaseModel): username:str=Field(max_length=24)
 class Manage(BaseModel): player_id:str=Field(pattern=r'^[1-9][0-9]{0,18}$'); action:str=Field(pattern='^(disable|enable|rotate_reviewer|revoke)$')
 
@@ -137,15 +164,15 @@ def install(app,find_account):
     def register(q:Register,request:Request):
         u,e=email_name(q.username,q.email);rate(request,'register',e,4)
         with connection() as c:
-            p=player(c,q.token);available(c,u,e,p);challenge(c,'register',p,u,e)
+            p=player(c,q.token);available(c,u,e,p);challenge(c,'register',p,u,e,q.short_code)
         return {'ok':True}
     @app.post('/account/hotem/complete')
     def complete(q:Complete,request:Request):
-        rate(request,'complete',digest(q.code),6)
+        code,email=code_scope(q,request,'register')
         ph=password_hash(q.password)
         try:
             with connection() as c:
-                p=player(c,q.token); target,u,e=take(c,q.code,'register')
+                p=player(c,q.token); target,u,e=take(c,code,'register',email)
                 if target!=p: raise HTTPException(403,'Code belongs to another player')
                 c.execute('SELECT player_id FROM arrow_guest_accounts WHERE player_id=%s FOR UPDATE',(p,))
                 available(c,u,e,p)
@@ -163,36 +190,36 @@ def install(app,find_account):
             ok=verify(q.password,r[1] if r else DUMMY)
             if not r or not ok or r[2]: raise HTTPException(401,'Invalid sign-in details')
             return issue(c,r[0])
-    def recovery_email(e):
+    def recovery_email(e,short_code=False):
         # Respond identically regardless of account existence or SMTP outcome.
         # No account identifier or secret is written to application logs.
         try:
             with connection() as c:
                 r=c.execute('SELECT player_id,username FROM arrow_hotem_auth291 WHERE email=%s AND NOT disabled AND NOT reviewer',(e,)).fetchone()
-                if r: challenge(c,'reset',r[0],r[1],e)
+                if r: challenge(c,'reset',r[0],r[1],e,short_code)
         except Exception:
             import logging
             logging.getLogger(__name__).warning('HOTEM recovery delivery unavailable')
     @app.post('/account/hotem/recover')
     def recover(q:Email,request:Request,background:BackgroundTasks):
         e=q.email.strip().lower();rate(request,'recover',e,4)
-        background.add_task(recovery_email,e)
+        background.add_task(recovery_email,e,q.short_code)
         return {'ok':True}
     @app.post('/account/hotem/reset')
     def reset(q:Code,request:Request):
-        rate(request,'reset',digest(q.code));ph=password_hash(q.password)
+        code,email=code_scope(q,request,'reset');ph=password_hash(q.password)
         with connection() as c:
-            p,u,e=take(c,q.code,'reset')
+            p,u,e=take(c,code,'reset',email)
             r=c.execute('UPDATE arrow_hotem_auth291 SET password_hash=%s WHERE player_id=%s AND email=%s AND NOT disabled AND NOT reviewer RETURNING player_id',(ph,p,e)).fetchone()
             if not r: raise HTTPException(400,'Invalid or expired code')
             c.execute('UPDATE arrow_hotem_sessions291 SET revoked=true WHERE player_id=%s',(p,))
         return {'ok':True}
     @app.post('/account/hotem/accept-invite')
     def accept(q:Code,request:Request):
-        rate(request,'invite',digest(q.code));ph=password_hash(q.password)
+        code,email=code_scope(q,request,'invite');ph=password_hash(q.password)
         try:
             with connection() as c:
-                _,u,e=take(c,q.code,'invite');available(c,u,e);p=new_player(c)
+                _,u,e=take(c,code,'invite',email);available(c,u,e);p=new_player(c)
                 c.execute('INSERT INTO arrow_hotem_auth291(player_id,username,email,password_hash) VALUES(%s,%s,%s,%s)',(p,u,e,ph))
                 return issue(c,p)
         except psycopg.errors.UniqueViolation: raise HTTPException(409,'Username or email already registered')
@@ -214,7 +241,7 @@ def install(app,find_account):
     def admin_invite(q:Invite,request:Request,arrow_admin187:str=Cookie(default='')):
         u,e=email_name(q.username,q.email)
         with connection() as c:
-            actor=require_admin(c,arrow_admin187);available(c,u,e);challenge(c,'invite',None,u,e);audit(c,actor,'hotem291_invite')
+            actor=require_admin(c,arrow_admin187);available(c,u,e);challenge(c,'invite',None,u,e,q.short_code);audit(c,actor,'hotem291_invite')
         return {'ok':True}
     @app.post('/admin/api/hotem291/reviewer')
     def admin_reviewer(q:Reviewer,arrow_admin187:str=Cookie(default='')):
