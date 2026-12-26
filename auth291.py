@@ -55,8 +55,11 @@ def rate(request,scope,identifier,limit=6,minutes=15):
                 raise HTTPException(429,f'Too many requests. Try again in {minutes} minutes.')
         c.execute("DELETE FROM arrow_hotem_rates291 WHERE started<now()-interval '1 day'")
 
+def clean_email(value):
+    return re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", "", value or "").strip().lower()
+
 def email_name(username,email):
-    u=username.strip().lower(); e=email.strip().lower()
+    u=username.strip().lower(); e=clean_email(email)
     if not re.fullmatch(r'[a-z0-9_]{3,24}',u): raise HTTPException(422,'Use 3–24 letters, digits or underscores for username')
     if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',e) or len(e)>254: raise HTTPException(422,'Enter a valid email address')
     return u,e
@@ -111,7 +114,7 @@ def challenge(c,purpose,p,u,e,short_code=False):
     send_email(e,code,purpose)
 
 def code_scope(q,request,purpose):
-    code=q.code.strip().lower(); email=(q.email or '').strip().lower()
+    code=q.code.strip().lower(); email=clean_email(q.email)
     if re.fullmatch(r'[0-9]{6}',code):
         if not email or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):
             raise HTTPException(422,'Enter the email address that received the code')
@@ -181,7 +184,7 @@ def install(app,find_account):
         except psycopg.errors.UniqueViolation: raise HTTPException(409,'Username or email already registered')
     @app.post('/account/hotem/login')
     def login(q:Login,request:Request):
-        ident=q.identifier.strip().lower();rate(request,'login',ident)
+        ident=clean_email(q.identifier);rate(request,'login',ident)
         with connection() as c:
             r=c.execute('SELECT player_id,password_hash,disabled FROM arrow_hotem_auth291 WHERE username=%s OR email=%s FOR UPDATE',(ident,ident)).fetchone()
             ok=verify(q.password,r[1] if r else DUMMY)
@@ -199,7 +202,7 @@ def install(app,find_account):
             logging.getLogger(__name__).warning('HOTEM recovery delivery unavailable')
     @app.post('/account/hotem/recover')
     def recover(q:Email,request:Request,background:BackgroundTasks):
-        e=q.email.strip().lower();rate(request,'recover',e,4)
+        e=clean_email(q.email);rate(request,'recover',e,4)
         background.add_task(recovery_email,e,q.short_code)
         return {'ok':True}
     @app.post('/account/hotem/reset')

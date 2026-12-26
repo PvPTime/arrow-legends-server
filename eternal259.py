@@ -75,7 +75,8 @@ def standings(c,p,mode,hero=-1):
     # The public top 100 stays free. Enhanced personal rank is server-authorized.
     if hero>=0:
         import vip268
-        vip=vip268.active(c,p)
+        reviewer=vip268.reviewer(c,p)
+        vip=vip268.active(c,p) or reviewer
         if not vip:personal[4]=None
-    else:vip=False
-    return dict(rows=top,me=personal,lifetime=personal[2:4],total=total,status=status,progress=progress,nearby=nearby,vip_live=vip)
+    else:vip=False;reviewer=False
+    return dict(rows=top,me=personal,lifetime=personal[2:4],total=total,status=status,progress=progress,nearby=nearby,vip_live=vip,reviewer_preview=reviewer)

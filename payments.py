@@ -94,10 +94,10 @@ def packs(c):
 
 def allowed(c,player):
     # Shared owner/link checks, not shared billing state or keys.
-    from vip268 import owner,linked
+    from vip268 import owner,linked,reviewer
     if not config() or emergency_closed() or not player:return False
     from security272 import is_tester
-    if is_tester(c,player):return False
+    if is_tester(c,player) or reviewer(c,player):return False
     mode=state(c)['mode']
     return (mode=='owner' and owner(c,player)) or (mode=='public' and linked(c,player))
 
@@ -388,10 +388,10 @@ def install(app,lookup):
     def payment_config(body:Auth):
         p=account(body)
         with connection() as c:
-            from vip268 import linked
+            from vip268 import linked,reviewer
             rows=packs(c)
             records=c.execute('SELECT * FROM arrow_market_orders187 WHERE player=%s AND live ORDER BY created DESC,id DESC LIMIT 30',(p,)).fetchall()
-            return dict(enabled=allowed(c,p),linked=linked(c,p),mode='closed' if emergency_closed() or not config() else state(c)['mode'],
+            return dict(enabled=allowed(c,p),linked=linked(c,p),reviewer=reviewer(c,p),mode='closed' if emergency_closed() or not config() else state(c)['mode'],
                 packs=[dict(gold=r['gold'],amount=r['amount'],available=bool(r['price'])) for r in rows if r['enabled']],
                 orders=[snapshot_order(r) for r in records])
 

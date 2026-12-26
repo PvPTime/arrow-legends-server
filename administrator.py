@@ -187,7 +187,7 @@ def install(app):
 
     @app.get('/admin/static/{name}')
     def static(name: str):
-        if name not in ('admin.js', 'admin.css'):
+        if name not in ('admin.js', 'admin.css', 'dialog293.js'):
             raise HTTPException(404)
         return FileResponse(ROOT / name, headers={'X-Content-Type-Options': 'nosniff'})
 

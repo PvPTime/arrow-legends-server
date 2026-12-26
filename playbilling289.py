@@ -244,10 +244,15 @@ def install(app,lookup):
     def status(body:Auth):
         p=player(body)
         with db() as c:
-            return {'enabled':enabled(),'products':list(PRODUCTS),'vip_blocked':vip_blocked(c,p) or stripe_open(c,p)}
+            from vip268 import reviewer
+            review=reviewer(c,p)
+            return {'enabled':enabled() and not review,'products':list(PRODUCTS),'vip_blocked':review or vip_blocked(c,p) or stripe_open(c,p)}
     @app.post('/play289/prepare')
     def prepare(body:Prepare):
         p=player(body)
+        from vip268 import reviewer
+        with db() as c:
+            if reviewer(c,p):raise HTTPException(403,'Reviewer purchases unavailable')
         if not enabled():raise HTTPException(503,'Google Play checkout not activated')
         if body.sku not in PRODUCTS:raise HTTPException(400,'Unknown product')
         settings=config()
@@ -262,6 +267,9 @@ def install(app,lookup):
     @app.post('/play289/claim')
     def claim(body:Claim):
         p=player(body)
+        from vip268 import reviewer
+        with db() as c:
+            if reviewer(c,p):raise HTTPException(403,'Reviewer purchases unavailable')
         if body.sku not in PRODUCTS:raise HTTPException(400,'Unknown product')
         return apply_purchase(p,body.sku,body.purchase_token,allow_new=enabled())
     @app.on_event('startup')

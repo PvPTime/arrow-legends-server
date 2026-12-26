@@ -85,9 +85,15 @@ def owner(c, player):
     sub = row['google_sub'] if isinstance(row,dict) else row[0]
     return bool(sub and sub in subjects)
 
+def reviewer(c, player):
+    row=c.execute('SELECT 1 FROM arrow_hotem_auth291 WHERE player_id=%s AND reviewer AND NOT disabled',(player,)).fetchone()
+    return bool(row)
+
 def linked(c, player):
-    row=c.execute('SELECT google_sub FROM arrow_guest_accounts WHERE player_id=%s',(player,)).fetchone()
-    return bool(row and (row['google_sub'] if isinstance(row,dict) else row[0]))
+    row=c.execute("""SELECT (google_sub IS NOT NULL OR EXISTS(SELECT 1 FROM arrow_hotem_auth291 h
+       WHERE h.player_id=a.player_id AND NOT h.disabled AND NOT h.reviewer)) AS linked
+       FROM arrow_guest_accounts a WHERE a.player_id=%s""",(player,)).fetchone()
+    return bool(row and (row['linked'] if isinstance(row,dict) else row[0]))
 
 def emergency_closed():
     return os.getenv('HOTEM_VIP_EMERGENCY_CLOSE','').strip().lower() in ('1','true','yes','on')
@@ -103,7 +109,7 @@ def launch_mode(c):
 def checkout_allowed(c, player):
     if not config() or playbilling289.vip_blocked(c,player):return False
     from security272 import is_tester
-    if is_tester(c,player):return False
+    if is_tester(c,player) or reviewer(c,player):return False
     mode=launch_mode(c)
     return (mode=='owner' and owner(c,player)) or (mode=='public' and linked(c,player))
 
@@ -328,6 +334,7 @@ def get_state(c,player):
     if play and (not state['active'] or play['paid_until']>state['paid_until']):
         state.update(active=True,status='active',plan=play['sku'].removeprefix('hotem_vip_'),paid_until=play['paid_until'],billing_provider='google_play',cancel_at_end=play['state']=='SUBSCRIPTION_STATE_CANCELED',checkout_available=False)
     else:state['billing_provider']='stripe' if state['active'] else None
+    state['reviewer']=reviewer(c,player)
     return state
 
 def process_event(c,event):
