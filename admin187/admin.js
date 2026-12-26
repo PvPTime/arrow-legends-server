@@ -137,7 +137,7 @@ function local(date) {
 
 async function lifecycle(item, retired) {
     if(defaultSkin281(item))throw Error('Default hero skins are protected.');
-    if (!confirm(retired ? `Delete ${item.name} from the marketplace? Existing owners keep access.` : `Restore ${item.name} as unpublished?`)) return;
+    if (!await RoyalDialog293.confirm(retired ? `Delete ${item.name} from the marketplace? Existing owners keep access.` : `Restore ${item.name} as unpublished?`)) return;
     await api('item-lifecycle', {id: item.id, revision: item.revision, retired});
     await show(retired ? 'Deleted items' : 'Manage items');
     statusLine.textContent = retired ? 'Item deleted from sale. Owners retain access.' : 'Item restored. Publish it when ready.';
@@ -547,7 +547,7 @@ async function vipManager269(request) {
         apply.textContent=chosen==='closed'?'Close new checkout':chosen==='owner'?'Enable owner checkout':'Open public checkout';
     };
     apply.onclick=async ()=>{
-        if(chosen==='closed'&&!confirm('Stop creating new VIP checkouts? Existing Stripe checkout links and subscriptions are not canceled.'))return;
+        if(chosen==='closed'&&!await RoyalDialog293.confirm('Stop creating new VIP checkouts? Existing Stripe checkout links and subscriptions are not canceled.'))return;
         if(chosen!=='closed'&&(!account.checked||!policies.checked||!webhook.checked||phrase.value.trim()!==phrase.placeholder)){
             localStatus.textContent='Complete all readiness confirmations and enter the exact displayed phrase.';return;
         }
@@ -660,7 +660,7 @@ async function goldManager270(request) {
     mode.onchange=()=>{const open=mode.value!=='closed';approvals.hidden=!open;phrase.value='';account.checked=policies.checked=webhook.checked=false;phrase.placeholder=mode.value==='owner'?'ENABLE OWNER GOLD':'ENABLE PUBLIC GOLD';labelText.textContent='Type '+phrase.placeholder;apply.textContent=open?'Save Gold availability':'Close new Gold checkout';feedback.textContent='';};
     apply.onclick=async()=>{
         if(mode.value!=='closed'&&(!account.checked||!policies.checked||!webhook.checked||phrase.value.trim()!==phrase.placeholder)){feedback.textContent='Complete the confirmations and type the displayed phrase.';return;}
-        if(mode.value==='closed'&&!confirm('Close new Gold checkout? Existing Stripe sessions can still complete.'))return;
+        if(mode.value==='closed'&&!await RoyalDialog293.confirm('Close new Gold checkout? Existing Stripe sessions can still complete.'))return;
         apply.disabled=true;feedback.textContent='Saving…';
         try{await api('gold270/mode',{mode:mode.value,expected_revision:d.revision,confirmation:phrase.value.trim(),account_ready:account.checked,policies_ready:policies.checked,webhook_ready:webhook.checked});if(request===generation)await show('Gold Purchase Management');}
         catch(e){feedback.textContent=e.message;}finally{apply.disabled=false;}
@@ -722,7 +722,7 @@ async function goldManager270(request) {
                 if(row.stripe_session)node(item,'small','Checkout: '+row.stripe_session);
                 const note=node(item,'p');note.setAttribute('role','status');
                 const b=action(item,'Reconcile payment / refunded Gold',async()=>{
-                    if(!confirm('Verify this order against Stripe and reconcile Gold? No refund will be sent by HOTEM.'))return;
+                    if(!await RoyalDialog293.confirm('Verify this order against Stripe and reconcile Gold? No refund will be sent by HOTEM.'))return;
                     try{const result=await api('gold270/reconcile',{order:row.id});note.textContent='Verified: '+result.state+' · Outstanding Gold '+int(result.outstanding_gold);if(request===generation)await show('Gold Purchase Management');}catch(e){note.textContent=e.message;}
                 });b.disabled=!d.configured;
             }
@@ -748,7 +748,7 @@ async function securityManager272(request) {
     action(panel,'Save online access',async()=>{
         const expected=mode.value==='open'?'OPEN':'INVITE ONLY';
         if(phrase.value.trim()!==expected)throw Error('Type '+expected+' to confirm.');
-        if(mode.value==='invite_only'&&!confirm('Restrict new online play to the owner and invited players? Existing offline play and billing remain accessible.'))return;
+        if(mode.value==='invite_only'&&!await RoyalDialog293.confirm('Restrict new online play to the owner and invited players? Existing offline play and billing remain accessible.'))return;
         await api('security272/mode',{mode:mode.value,confirmation:expected,expected_revision:data.revision});
         if(request===generation)await show('Security settings');
     });
@@ -763,7 +763,7 @@ async function securityManager272(request) {
     for(const player of data.testers){
         const row=node(panel,'div');row.className='toolbar';node(row,'span','Player #'+player);
         action(row,'Remove',async()=>{
-            if(!confirm('Remove tester #'+player+'? Normal purchase eligibility will return; invite-only online access will end for new sessions.'))return;
+            if(!await RoyalDialog293.confirm('Remove tester #'+player+'? Normal purchase eligibility will return; invite-only online access will end for new sessions.'))return;
             await api('security272/tester',{player,enabled:false,expected_revision:data.revision});
             if(request===generation)await show('Security settings');
         });
