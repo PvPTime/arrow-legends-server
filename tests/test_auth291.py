@@ -49,6 +49,20 @@ class Auth291(unittest.TestCase):
                 logged=account('login',{'identifier':'LEGACY_PLAYER','password':pw},headers={'Origin':beta})
                 self.assertEqual(logged['player_id'],str(p));self.assertEqual(main.lookup_player(logged['token'],True),str(p))
                 self.assertEqual(post('/account/google',{'token':guest,'credential':'google-test','mode':'signin'})['player_id'],str(p))
+                # Failures across username and email share the same durable counter.
+                bad={'password':'invalid-password'}
+                account('login',dict(identifier='legacy_player',**bad),401)
+                account('login',dict(identifier='legacy@example.com',**bad),401)
+                self.assertEqual(account('login',{'identifier':'legacy_player','password':pw})['player_id'],str(p))
+                for alias in ['legacy_player','legacy@example.com']:
+                    account('login',dict(identifier=alias,**bad),401)
+                res=client.post('/account/hotem/login',json=dict(identifier='LEGACY_PLAYER',**bad))
+                self.assertEqual(res.status_code,429);self.assertEqual(res.headers.get('retry-after'),'300')
+                with psycopg.connect(dsn) as c:
+                    expires=c.execute("SELECT failures,extract(epoch FROM locked_until-clock_timestamp()) FROM arrow_hotem_login294 WHERE bucket=%s",(auth291.login_bucket(p),)).fetchone()
+                    self.assertEqual(expires[0],3);self.assertGreater(expires[1],290);self.assertLessEqual(expires[1],300)
+                account('login',{'identifier':'legacy@example.com','password':pw},429,headers={'Origin':beta})
+                # Recovery works even while the password sign-in is locked.
                 account('recover',{'email':'legacy@example.com'})
                 code=sent['legacy@example.com','reset']
                 account('reset',{'code':code,'password':'New secure password 291!'})
@@ -90,8 +104,18 @@ class Auth291(unittest.TestCase):
                 self.assertEqual(client.get('/admin/api/hotem291',headers={'Origin':beta}).status_code,403)
                 self.assertEqual(client.get('/admin/api/hotem291').status_code,401)
                 client.cookies.set('arrow_admin187','admin-test')
-                post('/admin/api/hotem291/manage',{'player_id':r['player_id'],'action':'revoke'})
+                self.assertEqual(len(reviewer['password']),7)
+                self.assertFalse(any(x in '0O1Il' for x in reviewer['password']))
+                rotated=post('/admin/api/hotem291/manage',{'player_id':r['player_id'],'action':'rotate_reviewer'})
+                self.assertEqual(len(rotated['password']),7);self.assertNotEqual(rotated['password'],reviewer['password'])
                 self.assertIsNone(main.lookup_player(r['token']))
+                client.cookies.clear()
+                account('login',{'identifier':reviewer['username'],'password':reviewer['password']},401)
+                r2=account('login',{'identifier':reviewer['username'],'password':rotated['password']})
+                self.assertEqual(r2['player_id'],r['player_id'])
+                client.cookies.set('arrow_admin187','admin-test')
+                post('/admin/api/hotem291/manage',{'player_id':r2['player_id'],'action':'revoke'})
+                self.assertIsNone(main.lookup_player(r2['token']))
                 post('/admin/api/hotem291/invite',{'username':'invited','email':'invite@example.com'})
                 client.cookies.clear()
                 invite=account('accept-invite',{'code':sent['invite@example.com','invite'],'password':pw})
@@ -101,5 +125,10 @@ class Auth291(unittest.TestCase):
                 self.assertIsNone(main.lookup_player(invite['token']))
                 # Clear process-local burst only, not durable counters.
                 security272._buckets.clear()
-                for _ in range(6):account('login',{'identifier':'unknown_user','password':pw},401)
+                for _ in range(2):account('login',{'identifier':'unknown_user','password':pw},401)
                 account('login',{'identifier':'unknown_user','password':pw},429)
+                account('login',{'identifier':'unknown_user','password':pw},429)
+                # Advance just this test bucket, proving expiry resets attempts.
+                with psycopg.connect(dsn) as c:
+                    c.execute("UPDATE arrow_hotem_login294 SET locked_until=now()-interval '1 second' WHERE bucket=%s",(auth291.login_bucket(None,'unknown_user'),))
+                account('login',{'identifier':'unknown_user','password':pw},401)

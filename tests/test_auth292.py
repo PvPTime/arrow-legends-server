@@ -79,5 +79,5 @@ class Auth292(unittest.TestCase):
                 inv=sent['invite292@example.com','invite'];self.assertRegex(inv,r'^\d{6}$')
                 self.assertTrue(api('accept-invite',dict(email='invite292@example.com',code=inv,password=p))['linked'])
                 rev=api('login',dict(identifier=reviewer['username'],password=reviewer['password']))
-                self.assertTrue(rev['reviewer']);self.assertGreaterEqual(len(reviewer['password']),24)
+                self.assertTrue(rev['reviewer']);self.assertEqual(len(reviewer['password']),7)
                 self.assertEqual(client.get('/admin/api/hotem291').status_code,401)
