@@ -59,7 +59,49 @@ function action(parent, name, fn) {
     return button;
 }
 
+// This popup is the only transient UI holding the freshly generated credentials.
+let reviewerMutation294=false;
+async function reviewerRequest294(fn){
+    if(reviewerMutation294){await RoyalDialog293.alert("A reviewer password request is already in progress.",{title:"Please wait"});return;}
+    reviewerMutation294=true;
+    try{await fn();}catch(e){if(context)await RoyalDialog293.alert(e.message,{title:"Reviewer password request"});throw e;}
+    finally{reviewerMutation294=false;}
+}
+function reviewerPasswordPanel294(result){
+    return new Promise(resolve=>{
+        const last=document.activeElement;
+        const d=document.createElement('dialog');d.id='reviewerPassword294';
+        d.setAttribute('aria-labelledby','reviewerTitle294');d.setAttribute('aria-describedby','reviewerWarning294');
+        const heading=node(d,'h2','Reviewer password ready');heading.id='reviewerTitle294';
+        const warning=node(d,'p','Save these details now. This password is displayed only once.');warning.id='reviewerWarning294';
+        node(d,'p','Player #'+result.player_id+' · Non-admin reviewer');
+        const user=node(d,'label','Username');const name=node(user,'input');name.value=result.username;name.readOnly=true;
+        const label=node(d,'label','New password');const pw=node(label,'input');pw.value=result.password;pw.readOnly=true;pw.autocomplete='off';pw.spellcheck=false;
+        const info=node(d,'p','');info.setAttribute('role','status');info.setAttribute('aria-live','polite');
+        const actions=node(d,'div');actions.className='reviewerActions294';
+        // If clipboard permission fails, expose a selectable text field rather
+        // than claiming it was copied. Clear all fields when the dialog closes.
+        const manual=node(d,'textarea');manual.hidden=true;manual.readOnly=true;manual.setAttribute('aria-label','Select and copy sign-in details');
+        async function copy(value,field){
+            try{await navigator.clipboard.writeText(value);info.textContent='Copied to clipboard.';return;}catch{}
+            if(!field){manual.hidden=false;manual.value=value;field=manual;}
+            field.focus();field.select();try{if(document.execCommand('copy')){info.textContent='Copied to clipboard.';return;}}catch{}
+            info.textContent='Clipboard access unavailable. Select and copy the highlighted text manually.';
+        }
+        const copyPw=node(actions,'button','Copy password');copyPw.type='button';copyPw.onclick=()=>copy(pw.value,pw);
+        const copyAll=node(actions,'button','Copy sign-in details');copyAll.type='button';copyAll.onclick=()=>copy('Username: '+name.value+'\nPassword: '+pw.value);
+        const done=node(actions,'button','Done — clear password');done.type='button';done.className='reviewerDone294';done.onclick=()=>d.close();
+        let settled=false;
+        const finish=()=>{if(settled)return;settled=true;name.value=pw.value=manual.value='';result.password='';d.remove();if(last?.isConnected)last.focus({preventScroll:true});resolve();};
+        d.addEventListener('cancel',event=>{event.preventDefault();info.textContent='Copy or securely save the password, then choose Done.';});
+        d.addEventListener('close',finish);
+        document.body.append(d);
+        try{d.showModal();copyPw.focus();}catch{d.setAttribute('open','');d.scrollIntoView();copyPw.focus();done.onclick=finish;}
+    });
+}
+
 function signedOut() {
+    document.getElementById("reviewerPassword294")?.close();
     discardPreview();
     context = null;
     generation++;
@@ -80,14 +122,15 @@ async function api(path, body, type = 'application/json', allowAnonymous = false
     // Read-only calls may wait for a sleeping server. Never automatically
     // retry a mutation (including payments, uploads or item changes).
     const controller = new AbortController();
-    if (body === undefined) options.signal = controller.signal;
-    const timeout = body === undefined ? setTimeout(() => controller.abort(), 90000) : null;
+    const reviewerMutation=path==='hotem291/reviewer'||(path==='hotem291/manage'&&body?.action==='rotate_reviewer');
+    if (body === undefined||reviewerMutation) options.signal = controller.signal;
+    const timeout = body === undefined||reviewerMutation ? setTimeout(() => controller.abort(), reviewerMutation?60000:90000) : null;
     let response, data;
     try {
         response = await fetch('/admin/api/' + path, options);
         try { data = await response.json(); } catch { data = null; }
     } catch (error) {
-        throw Error(error.name === 'AbortError'
+        throw Error(reviewerMutation ? 'The password request could not be confirmed. The password may already have changed. If needed, generate a new password once the server is available.' : error.name === 'AbortError'
             ? 'Server is taking too long. Retry when it is ready.'
             : 'Connection unavailable. Check your connection and retry.');
     } finally { clearTimeout(timeout); }
@@ -315,18 +358,32 @@ async function show(section, cursor, playerFilter = '') {
         return editor();
     }
     if(section==='HOTEM accounts'){
-        const form=node(view,'div');node(form,'p','Invite a player by email, or create a dedicated non-admin reviewer. Reviewer passwords appear only once.');
-        const u=node(form,'input');u.placeholder='Username';u.maxLength=24;
-        const e=node(form,'input');e.placeholder='Email address';e.type='email';
-        action(form,'Send player invitation',async()=>{await api('hotem291/invite',{username:u.value,email:e.value,short_code:true});statusLine.textContent='Invitation sent.';});
-        function passwordPanel(result){const box=node(view,'section');node(box,'h3','Copy reviewer sign-in details now');node(box,'p','Username: '+(result.username||'Existing reviewer'));const pw=node(box,'input');pw.readOnly=true;pw.value=result.password;action(box,'Clear password',()=>box.remove());}
-        action(form,'Create Play reviewer',async()=>{const result=await api('hotem291/reviewer',{username:u.value});passwordPanel(result);});
-        action(form,'Refresh accounts',()=>show(section));
+        const form=node(view,'div');form.className='reviewerForm294';node(form,'p','Invite a player by email, or create a dedicated non-admin reviewer. New reviewer passwords appear only once.');
+        const u=node(form,'input');u.placeholder='Username';u.maxLength=24;u.setAttribute('aria-label','Username');
+        const e=node(form,'input');e.placeholder='Email address';e.type='email';e.setAttribute('aria-label','Email address');
+        const controls=node(form,'div');controls.className='reviewerActions294';
+        action(controls,'Send player invitation',async()=>{await api('hotem291/invite',{username:u.value,email:e.value,short_code:true});statusLine.textContent='Invitation sent.';});
+        action(controls,'Create Play reviewer',()=>reviewerRequest294(async()=>{
+            const result=await api('hotem291/reviewer',{username:u.value});
+            if(context)await reviewerPasswordPanel294(result);
+        }));
+        action(controls,'Refresh accounts',()=>show(section));
         const accounts=await api('hotem291');if(request!==generation)return;
-        for(const row of accounts){const box=node(view,'article');node(box,'h3',row.username+' · Player #'+row.player_id);node(box,'p',(row.reviewer?'Play reviewer':row.email)+' · '+(row.disabled?'Disabled':'Active'));
-        const manage=async act=>{const result=await api('hotem291/manage',{player_id:row.player_id,action:act});if(result.password)passwordPanel({...result,username:row.username});else await show(section);};
-        action(box,row.disabled?'Enable password login':'Disable password login',()=>manage(row.disabled?'enable':'disable'));
-        action(box,'Revoke password sessions',()=>manage('revoke'));if(row.reviewer)action(box,'Rotate reviewer password',()=>manage('rotate_reviewer'));}
+        const list=node(view,'div');list.className='reviewerList294';
+        for(const row of accounts){const box=node(list,'article');node(box,'h3',row.username+' · Player #'+row.player_id);node(box,'p',(row.reviewer?'Play reviewer':row.email)+' · '+(row.disabled?'Disabled':'Active'));
+        const actions=node(box,'div');actions.className='reviewerActions294';
+        const manage=async act=>{
+            if(act==='rotate_reviewer'){
+                const yes=await RoyalDialog293.confirm('Generate a new password for '+row.username+'? The old password will stop working and existing password sessions will end. Player ID and progress will remain saved.',{title:'Generate new reviewer password',accept:'Generate password'});
+                if(!yes||!context)return;
+                statusLine.textContent='Generating new password…';
+            }
+            const result=await api('hotem291/manage',{player_id:row.player_id,action:act});
+            if(result.password){statusLine.textContent='';if(context)await reviewerPasswordPanel294({...result,username:row.username,player_id:row.player_id});}
+            else await show(section);
+        };
+        action(actions,row.disabled?'Enable password login':'Disable password login',()=>manage(row.disabled?'enable':'disable'));
+        action(actions,'Revoke password sessions',()=>manage('revoke'));if(row.reviewer)action(actions,'Generate new password',()=>reviewerRequest294(()=>manage('rotate_reviewer')));}
         return;
     }
     if (section === 'VIP Management') return vipManager269(request);

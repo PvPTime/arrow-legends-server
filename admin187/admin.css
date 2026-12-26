@@ -56,3 +56,20 @@ button.danger { background: #782c36; color: #fff; border-color: #d77c86; }
 .goldPackageAdmin270 label{display:grid;gap:5px;min-width:0}.goldPackageAdmin270 label.vipCheck269{display:flex;align-items:center}
 .goldPackageAdmin270 input:not([type=checkbox]){width:100%;min-width:0;box-sizing:border-box}
 .goldPackageAdmin270 p:empty{display:none}
+
+/* V294 reviewer controls and one-time credential display */
+.reviewerForm294,.reviewerList294{display:grid;gap:12px}
+.reviewerForm294{margin-bottom:20px}
+.reviewerForm294 p{margin:0 0 4px}
+.reviewerActions294{display:flex;flex-wrap:wrap;gap:12px}
+.reviewerActions294 button{flex:1 1 180px;min-height:48px}
+#reviewerPassword294{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(90vw,440px);max-height:85dvh;overflow:auto;padding:24px;background:#131d30;color:#f4e9d0;border:1px solid #b99a59;border-radius:18px;box-shadow:0 16px 65px #0009}
+#reviewerPassword294::backdrop{background:#050a14c9}
+#reviewerPassword294 h2{margin:0 0 12px;color:#f1d38e;font-size:22px}
+#reviewerPassword294 label{margin:12px 0}
+#reviewerPassword294 input{padding:12px;background:#202e45;font-weight:600;font-size:18px}
+#reviewerPassword294 textarea{margin-top:12px;min-height:100px}
+#reviewerPassword294 button{background:#27364f;color:#f8f2e8}
+#reviewerPassword294 .reviewerDone294{background:#e8c575;color:#151b28}
+#reviewerPassword294 :focus-visible{outline:2px solid #63e3eb;outline-offset:3px}
+@media(max-width:550px){.reviewerActions294 button{flex-basis:100%}}
