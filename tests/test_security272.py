@@ -54,6 +54,7 @@ class DB:
         self.c=sqlite3.connect(':memory:',check_same_thread=False)
         self.c.row_factory=lambda cur,row:dict(zip([x[0] for x in cur.description],row))
         self.c.execute('CREATE TABLE arrow_guest_accounts(player_id INTEGER PRIMARY KEY, google_sub TEXT)')
+        self.c.execute('CREATE TABLE arrow_hotem_auth291(player_id INTEGER PRIMARY KEY, disabled BOOLEAN DEFAULT false, reviewer BOOLEAN DEFAULT false)')
         self.c.executemany('INSERT INTO arrow_guest_accounts VALUES (?,?)',[(6,'owner'),(7,'tester'),(8,'other'),(9,None)])
         sec.migrate(self);self.c.commit()
     def execute(self,sql,args=()):
