@@ -318,7 +318,7 @@ async function show(section, cursor, playerFilter = '') {
         const form=node(view,'div');node(form,'p','Invite a player by email, or create a dedicated non-admin reviewer. Reviewer passwords appear only once.');
         const u=node(form,'input');u.placeholder='Username';u.maxLength=24;
         const e=node(form,'input');e.placeholder='Email address';e.type='email';
-        action(form,'Send player invitation',async()=>{await api('hotem291/invite',{username:u.value,email:e.value});statusLine.textContent='Invitation sent.';});
+        action(form,'Send player invitation',async()=>{await api('hotem291/invite',{username:u.value,email:e.value,short_code:true});statusLine.textContent='Invitation sent.';});
         function passwordPanel(result){const box=node(view,'section');node(box,'h3','Copy reviewer sign-in details now');node(box,'p','Username: '+(result.username||'Existing reviewer'));const pw=node(box,'input');pw.readOnly=true;pw.value=result.password;action(box,'Clear password',()=>box.remove());}
         action(form,'Create Play reviewer',async()=>{const result=await api('hotem291/reviewer',{username:u.value});passwordPanel(result);});
         action(form,'Refresh accounts',()=>show(section));
