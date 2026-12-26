@@ -515,14 +515,19 @@ def install(app):
                              (before,)).fetchall()
 
     @app.get('/admin/api/players')
-    def players(after: int = Query(default=0,ge=0,le=9223372036854775807), player: int | None = Query(default=None,ge=1,le=9223372036854775807), arrow_admin187: str = Cookie(default='')):
+    def players(after: int = Query(default=0,ge=0,le=9223372036854775807), player: int | None = Query(default=None,ge=1,le=9223372036854775807), q: str = Query(default='',max_length=254), arrow_admin187: str = Cookie(default='')):
         with connection() as c:
             require_admin(c, arrow_admin187)
+            search=q.strip().lower()
             return c.execute("""
                 SELECT a.player_id::text,n.nickname,a.google_sub IS NOT NULL,
-                    coalesce(w.gold,0),coalesce(w.gems,0)
+                    coalesce(w.gold,0),coalesce(w.gems,0),
+                    h.username,h.email,h.reviewer,h.disabled
                 FROM arrow_guest_accounts a LEFT JOIN arrow_nicknames n ON n.player=a.player_id
                 LEFT JOIN arrow_wallet157 w ON w.player=a.player_id
+                LEFT JOIN arrow_hotem_auth291 h ON h.player_id=a.player_id
                 WHERE a.player_id>%s AND (%s::bigint IS NULL OR a.player_id=%s::bigint)
+                AND (%s='' OR strpos(lower(coalesce(h.username,'')),%s)>0
+                    OR strpos(lower(coalesce(h.email,'')),%s)>0 OR a.player_id::text=%s)
                 ORDER BY a.player_id LIMIT 100
-            """, (after,player,player)).fetchall()
+            """, (after,player,player,search,search,search,search)).fetchall()
