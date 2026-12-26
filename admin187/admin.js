@@ -5,7 +5,7 @@ const view = $('view');
 const retryAdmin = $('retryAdmin2781');
 let opening = false;
 const sections = ['Dashboard', 'Manage items', 'Deleted items', 'Add new item', 'Manage categories', 'Currency pricing', 'Discounts',
-    'Scheduled releases', 'Limited editions', 'Sales statistics', 'VIP Management', 'Gold Purchase Management', 'Player accounts', 'Game diagnostics', 'Activity history', 'Security settings'];
+    'Scheduled releases', 'Limited editions', 'Sales statistics', 'VIP Management', 'Gold Purchase Management', 'Player accounts', 'HOTEM accounts', 'Game diagnostics', 'Activity history', 'Security settings'];
 const game = 'https://spring-queen-3987.kgilaitis.workers.dev/';
 let objectUrl;
 function discardPreview() {
@@ -313,6 +313,21 @@ async function show(section, cursor, playerFilter = '') {
         if (request !== generation) return;
         context = data;
         return editor();
+    }
+    if(section==='HOTEM accounts'){
+        const form=node(view,'div');node(form,'p','Invite a player by email, or create a dedicated non-admin reviewer. Reviewer passwords appear only once.');
+        const u=node(form,'input');u.placeholder='Username';u.maxLength=24;
+        const e=node(form,'input');e.placeholder='Email address';e.type='email';
+        action(form,'Send player invitation',async()=>{await api('hotem291/invite',{username:u.value,email:e.value});statusLine.textContent='Invitation sent.';});
+        function passwordPanel(result){const box=node(view,'section');node(box,'h3','Copy reviewer sign-in details now');node(box,'p','Username: '+(result.username||'Existing reviewer'));const pw=node(box,'input');pw.readOnly=true;pw.value=result.password;action(box,'Clear password',()=>box.remove());}
+        action(form,'Create Play reviewer',async()=>{const result=await api('hotem291/reviewer',{username:u.value});passwordPanel(result);});
+        action(form,'Refresh accounts',()=>show(section));
+        const accounts=await api('hotem291');if(request!==generation)return;
+        for(const row of accounts){const box=node(view,'article');node(box,'h3',row.username+' · Player #'+row.player_id);node(box,'p',(row.reviewer?'Play reviewer':row.email)+' · '+(row.disabled?'Disabled':'Active'));
+        const manage=async act=>{const result=await api('hotem291/manage',{player_id:row.player_id,action:act});if(result.password)passwordPanel({...result,username:row.username});else await show(section);};
+        action(box,row.disabled?'Enable password login':'Disable password login',()=>manage(row.disabled?'enable':'disable'));
+        action(box,'Revoke password sessions',()=>manage('revoke'));if(row.reviewer)action(box,'Rotate reviewer password',()=>manage('rotate_reviewer'));}
+        return;
     }
     if (section === 'VIP Management') return vipManager269(request);
     if (section === 'Gold Purchase Management') return goldManager270(request);
