@@ -16,7 +16,7 @@ def ensure(c,p):
 def award(c,room,winner):
  if not room.get('auto') or room.get('unranked_replay') or not room.get('rank_verified'):return
  a,b=map(int,room['players'])
- if a == b or c.execute('SELECT count(*) FROM arrow_guest_accounts WHERE player_id IN (%s,%s) AND google_sub IS NOT NULL',(a,b)).fetchone()[0] != 2:return
+ if a == b or c.execute('SELECT count(*) FROM arrow_guest_accounts WHERE player_id IN (%s,%s) AND (google_sub IS NOT NULL OR EXISTS(SELECT 1 FROM arrow_hotem_auth291 h WHERE h.player_id=arrow_guest_accounts.player_id AND NOT h.disabled))',(a,b)).fetchone()[0] != 2:return
  # Keep repeat pairings playable and limit their ability to generate Gems.
  pair=sorted((a,b))
  c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,187))', (f'{pair[0]}:{pair[1]}',))

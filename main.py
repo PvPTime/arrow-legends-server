@@ -333,6 +333,8 @@ async def invalid_payload272(request, exc):
     security272.record('invalid_http_request')
     return JSONResponse(status_code=422,content={'detail':'Invalid request data'},headers={'Cache-Control':'no-store'})
 
+import auth291
+
 def ensure_accounts(conn):
     # Serialize schema migration and credential registration across workers.
     conn.execute('SELECT pg_advisory_xact_lock(124122)')
@@ -341,7 +343,10 @@ def ensure_accounts(conn):
     conn.execute('CREATE TABLE IF NOT EXISTS arrow_device_sessions (credential_hash TEXT PRIMARY KEY, player_id BIGINT NOT NULL REFERENCES arrow_guest_accounts(player_id) ON DELETE CASCADE, created_at TIMESTAMPTZ NOT NULL DEFAULT now())')
 
 def find_account(conn,digest):
-    return conn.execute('SELECT a.player_id, a.google_sub IS NOT NULL FROM arrow_guest_accounts a WHERE a.credential_hash=%s OR a.player_id=(SELECT player_id FROM arrow_device_sessions WHERE credential_hash=%s)',(digest,digest)).fetchone()
+    return conn.execute(f"""SELECT a.player_id, {auth291.permanent()} FROM arrow_guest_accounts a
+        WHERE a.credential_hash=%s OR a.player_id=(SELECT player_id FROM arrow_device_sessions WHERE credential_hash=%s)
+        OR a.player_id=(SELECT s.player_id FROM arrow_hotem_sessions291 s JOIN arrow_hotem_auth291 h USING(player_id)
+        WHERE s.digest=%s AND NOT s.revoked AND s.expires>now() AND NOT h.disabled)""",(digest,digest,digest)).fetchone()
 
 class GuestRequest(BaseModel):
     token: str
@@ -356,6 +361,7 @@ def guest_account(body: GuestRequest):
         with psycopg.connect(dsn,connect_timeout=10) as conn:
             row=find_account(conn,digest)
             if not row:
+                if conn.execute("SELECT 1 FROM arrow_hotem_sessions291 WHERE digest=%s",(digest,)).fetchone(): raise HTTPException(401,"Session expired; sign in again")
                 # Startup owns schema changes. Concurrent registrations for the
                 # same credential return the same existing or newly created account.
                 row=conn.execute('''INSERT INTO arrow_guest_accounts (credential_hash)
@@ -363,7 +369,7 @@ def guest_account(body: GuestRequest):
                     RETURNING player_id, false''',(digest,)).fetchone()
                 if not row:
                     row=find_account(conn,digest)
-            return {'player_id':str(row[0]),'linked':row[1]}
+            return auth291.identity(conn,row[0])
     except psycopg.Error:
         raise HTTPException(503,'Account database unavailable')
 
@@ -413,14 +419,15 @@ def google_account(body:GoogleRequest):
             if bound and bound[0] and bound[0]!=sub:
                 raise HTTPException(409,'ACCOUNT_PROTECTED')
             if body.mode=='link':
+                if auth291.identity(conn,player)['reviewer']: raise HTTPException(403,'Reviewer cannot link Google')
                 row=conn.execute('UPDATE arrow_guest_accounts SET google_sub=%s WHERE player_id=%s AND (google_sub IS NULL OR google_sub=%s) RETURNING player_id',(sub,player,sub)).fetchone()
                 if not row: raise HTTPException(409,'Account already linked to another Google account')
-                return {'player_id':str(row[0]),'linked':True}
+                return auth291.identity(conn,row[0])
             token=secrets.token_hex(32)
             row=conn.execute('SELECT player_id FROM arrow_guest_accounts WHERE google_sub=%s',(sub,)).fetchone()
             if not row: raise HTTPException(404,'Google account not linked yet')
             conn.execute('INSERT INTO arrow_device_sessions (credential_hash,player_id) VALUES (%s,%s)',(hashlib.sha256(token.encode()).hexdigest(),row[0]))
-            return {'player_id':str(row[0]),'token':token,'linked':True}
+            return dict(**auth291.identity(conn,row[0]),token=token)
     except psycopg.errors.UniqueViolation: raise HTTPException(409,'Google already linked to another player; use sign in')
     except psycopg.Error: raise HTTPException(503,'Database unavailable')
 
@@ -673,6 +680,7 @@ def migrate187():
         return
     with psycopg.connect(os.environ['DATABASE_URL'], connect_timeout=10) as conn:
         ensure_accounts(conn)
+        auth291.migrate(conn)
         security272.migrate(conn)
         social_schema(conn)
         ranked_schema(conn)
@@ -700,6 +708,15 @@ def admin_session2781(response: Response, arrow_admin187: str = Cookie(default='
     except psycopg.Error:
         raise HTTPException(503, 'Administrator service temporarily unavailable') from None
 
+@app.middleware('http')
+async def hotem_no_cache291(request,call_next):
+    response=await call_next(request)
+    if request.url.path.startswith('/account/hotem/'):
+        response.headers['Cache-Control']='no-store'
+        response.headers['X-Content-Type-Options']='nosniff'
+    return response
+
+auth291.install(app,find_account)
 security272.install(app, lookup_player)
 install_payments(app, lookup_player)
 vip268.install(app, lookup_player)

@@ -159,7 +159,7 @@ def settle(key,players,heroes,history,winner,quitters=()):
     if len(set(ids))!=4:return False
     with connect() as c:
         for p in sorted(ids):c.execute('SELECT pg_advisory_xact_lock(%s::bigint)',(p,))
-        if c.execute('SELECT count(*) FROM arrow_guest_accounts WHERE player_id=ANY(%s) AND google_sub IS NOT NULL',(ids,)).fetchone()[0]!=4:return False
+        if c.execute('SELECT count(*) FROM arrow_guest_accounts WHERE player_id=ANY(%s) AND (google_sub IS NOT NULL OR EXISTS(SELECT 1 FROM arrow_hotem_auth291 h WHERE h.player_id=arrow_guest_accounts.player_id AND NOT h.disabled))',(ids,)).fetchone()[0]!=4:return False
         if not c.execute('INSERT INTO arrow_series189(id,players) VALUES(%s,%s) ON CONFLICT DO NOTHING RETURNING id',(key,ids)).fetchone():return False
         if not quitters:
             if winner not in (0,1) or not all(any(r.get('correct') for r in history[p]) for p in players):return False
@@ -279,7 +279,7 @@ def install(app,lookup):
         p=lookup(q.token)
         if not p:raise HTTPException(401,'Sign in first')
         with connect() as c:
-            linked,photo,name=c.execute('''SELECT google_sub IS NOT NULL,picture,nickname FROM arrow_guest_accounts
+            linked,photo,name=c.execute('''SELECT (google_sub IS NOT NULL OR EXISTS(SELECT 1 FROM arrow_hotem_auth291 h WHERE h.player_id=arrow_guest_accounts.player_id AND NOT h.disabled)),picture,nickname FROM arrow_guest_accounts
                 LEFT JOIN arrow_avatars ON player_id=arrow_avatars.player
                 LEFT JOIN arrow_nicknames ON player_id=arrow_nicknames.player WHERE player_id=%s''',(p,)).fetchone()
             import vip268

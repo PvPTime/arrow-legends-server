@@ -105,7 +105,7 @@ class SecurityMiddleware:
             if code==429: hs.append((b'retry-after',b'10'))
             await send({'type':'http.response.start','status':code,'headers':hs})
             await send({'type':'http.response.body','body':body})
-        auth=path in ('/account/guest','/account/google','/admin/api/login','/admin/api/challenge')
+        auth=path.startswith('/account/hotem/') or path in ('/account/guest','/account/google','/admin/api/login','/admin/api/challenge')
         checkout=path in ('/vip268/checkout','/market187/checkout','/vip268/portal','/vip268/cancel-checkout')
         group='auth' if auth else 'checkout' if checkout else 'general'
         rate,burst=(1.5,30) if auth else (1,12) if checkout else (10,100)
@@ -243,12 +243,13 @@ def install(app, lookup):
                 # Previously issued Checkout links and subscriptions are untouched.
                 c.execute('SELECT pg_advisory_xact_lock(%s)',(268001,))
                 c.execute('SELECT pg_advisory_xact_lock(%s)',(270001,))
-                row=c.execute('SELECT google_sub FROM arrow_guest_accounts WHERE player_id=%s',(p,)).fetchone()
-                if not row or not value(row,'google_sub'):raise HTTPException(422,'Player must link a Google account first')
+                row=c.execute('SELECT (google_sub IS NOT NULL OR EXISTS(SELECT 1 FROM arrow_hotem_auth291 h WHERE h.player_id=arrow_guest_accounts.player_id AND NOT h.disabled)) AS google_sub FROM arrow_guest_accounts WHERE player_id=%s',(p,)).fetchone()
+                if not row or not value(row,'google_sub'):raise HTTPException(422,'Player must have a permanent account')
                 count=c.execute('SELECT count(*) AS total FROM arrow_beta272').fetchone()
                 if value(count,'total')>=1000:raise HTTPException(409,'Beta list is full')
                 c.execute('INSERT INTO arrow_beta272(player) VALUES(%s)',(p,))
             elif not q.enabled and prior:
+                if c.execute('SELECT 1 FROM arrow_hotem_auth291 WHERE player_id=%s AND reviewer',(p,)).fetchone(): raise HTTPException(409,'Disable reviewer credentials instead')
                 c.execute('DELETE FROM arrow_beta272 WHERE player=%s',(p,))
             if q.enabled!=prior:
                 c.execute('UPDATE arrow_security272 SET revision=revision+1 WHERE singleton=1')
