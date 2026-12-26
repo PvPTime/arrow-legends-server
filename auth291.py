@@ -1,6 +1,6 @@
 """Additive HOTEM credentials; never change player IDs or Google subjects."""
 import hashlib, hmac, os, re, secrets, smtplib, ssl
-from email.message import EmailMessage
+from hotem_email292 import resend_payload, smtp_message
 import psycopg
 from fastapi import HTTPException, Request, Cookie, BackgroundTasks
 from pydantic import BaseModel, Field
@@ -64,22 +64,19 @@ def email_name(username,email):
 def send_email(email,code,purpose):
     # HTTPS option also works on Render Free, which blocks SMTP ports.
     api_key=os.getenv('HOTEM_RESEND_API_KEY')
-    subject='HOTEM: Arrows account code'
-    body=f'Your HOTEM {purpose} code is:\n\n{code}\n\nExpires in 20 minutes. If you did not request it, ignore this message.'
     if api_key:
         import requests
         sender=os.getenv('HOTEM_EMAIL_FROM')
         if not sender: raise HTTPException(503,'Email delivery is not configured')
         try:
             response=requests.post('https://api.resend.com/emails',
-                headers={'Authorization':'Bearer '+api_key},json={'from':sender,'to':[email],'subject':subject,'text':body},timeout=10)
+                headers={'Authorization':'Bearer '+api_key},json=resend_payload(sender,email,code,purpose),timeout=10)
             response.raise_for_status()
         except Exception: raise HTTPException(503,'Email delivery temporarily unavailable') from None
         return
     host=os.getenv('HOTEM_SMTP_HOST'); sender=os.getenv('HOTEM_SMTP_FROM')
     if not host or not sender: raise HTTPException(503,'Email delivery is not configured')
-    msg=EmailMessage(); msg['From']=sender; msg['To']=email; msg['Subject']='HOTEM: Arrows account code'
-    msg.set_content(f'Your HOTEM {purpose} code is:\n\n{code}\n\nExpires in 20 minutes. If you did not request it, ignore this message.')
+    msg=smtp_message(sender,email,code,purpose)
     try:
         port=int(os.getenv('HOTEM_SMTP_PORT','465'))
         if port==465:
