@@ -73,3 +73,9 @@ button.danger { background: #782c36; color: #fff; border-color: #d77c86; }
 #reviewerPassword294 .reviewerDone294{background:#e8c575;color:#151b28}
 #reviewerPassword294 :focus-visible{outline:2px solid #63e3eb;outline-offset:3px}
 @media(max-width:550px){.reviewerActions294 button{flex-basis:100%}}
+.beta298Totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin:12px 0}
+.beta298Totals>div{background:#17283c;border:1px solid #766344;padding:13px;border-radius:10px;display:flex;flex-direction:column;gap:4px}
+.beta298Totals strong{font-size:27px;color:#ffdc91}.beta298Totals span{font-size:12px}
+.beta298Filters{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.beta298Filters input{flex:1;min-width:180px}
+.beta298Record{overflow-wrap:anywhere}.beta298Record h3{margin:0 0 5px}.beta298Record p{margin:6px 0}.beta298Record .actions{align-items:center;flex-wrap:wrap}
+.beta298Export{display:inline-block;padding:9px 12px;background:#25473d;border:1px solid #b69a60;color:#ffe8b0!important;text-decoration:none;border-radius:7px;font-size:14px}

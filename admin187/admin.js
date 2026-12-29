@@ -5,7 +5,7 @@ const view = $('view');
 const retryAdmin = $('retryAdmin2781');
 let opening = false;
 const sections = ['Dashboard', 'Manage items', 'Deleted items', 'Add new item', 'Manage categories', 'Currency pricing', 'Discounts',
-    'Scheduled releases', 'Limited editions', 'Sales statistics', 'VIP Management', 'Gold Purchase Management', 'Player accounts', 'HOTEM accounts', 'Game diagnostics', 'Activity history', 'Security settings'];
+    'Scheduled releases', 'Limited editions', 'Sales statistics', 'VIP Management', 'Gold Purchase Management', 'Player accounts', 'HOTEM accounts', 'Beta Testers', 'Game diagnostics', 'Activity history', 'Security settings'];
 const game = 'https://spring-queen-3987.kgilaitis.workers.dev/';
 let objectUrl;
 function discardPreview() {
@@ -13,7 +13,7 @@ function discardPreview() {
     objectUrl = undefined;
 }
 const shortcuts260 = new Map([
-    ['marketplace','Manage items'],['vip','VIP Management'],['gold','Gold Purchase Management'],['players','Player accounts'],['sales','Sales statistics'],
+    ['marketplace','Manage items'],['vip','VIP Management'],['gold','Gold Purchase Management'],['players','Player accounts'],['beta-testers','Beta Testers'],['sales','Sales statistics'],
     ['security','Security settings'],['diagnostics','Game diagnostics'],['activity','Activity history'],['dashboard','Dashboard']
 ]);
 const pendingSection260 = 'hotemAdminNavigation260';
@@ -357,6 +357,7 @@ async function show(section, cursor, playerFilter = '') {
         context = data;
         return editor();
     }
+    if(section==='Beta Testers')return betaTesters298(request);
     if(section==='HOTEM accounts'){
         const form=node(view,'div');form.className='reviewerForm294';node(form,'p','Invite a player by email, or create a dedicated non-admin reviewer. New reviewer passwords appear only once.');
         const u=node(form,'input');u.placeholder='Username';u.maxLength=24;u.setAttribute('aria-label','Username');
@@ -838,4 +839,50 @@ async function securityManager272(request) {
         invalid_rank_move:'Invalid or replayed ranked moves',match_search_limited:'Match search work limits'
     }))node(metrics,'p',label+': '+(data.counters[key]||0));
     action(metrics,'Refresh security diagnostics',()=>show('Security settings'));
+}
+
+async function betaTesters298(request) {
+    const data=await api('beta298');if(request!==generation)return;
+    const states={pending:'Pending',approved:'Approved',invited:'Invited',installed:'Installation reported',rejected:'Rejected'};
+    const rows=data.rows||[];
+    const totals=node(view,'div');totals.className='beta298Totals';
+    for(const [label,count] of [['Applications',rows.length],['Approved / invited / installed',rows.filter(r=>['approved','invited','installed'].includes(r.status)).length],['Installation reported',rows.filter(r=>r.status==='installed').length]]){
+        const tile=node(totals,'div');node(tile,'strong',String(count));node(tile,'span',label);
+    }
+    node(view,'p','Status is managed manually. These counts are not verified Google Play opt-ins or proof of the 14-day requirement. Check the official Play Console separately.');
+    const tools=node(view,'div');tools.className='actions';
+    const exportLink=node(tools,'a','Export Google Play email CSV');exportLink.href='/admin/api/beta298/csv';exportLink.download='HOTEM_Beta_Testers.csv';exportLink.className='beta298Export';
+    action(tools,'Refresh applications',()=>show('Beta Testers'));
+    node(view,'p','CSV includes approved, invited and installation-reported HOTEM applicants. Uploading a CSV replaces the selected Play Console email list; merge any existing external testers before uploading. Only send invitations after adding their email to the closed testing track.');
+    const filters=node(view,'div');filters.className='beta298Filters';
+    const search=node(filters,'input');search.type='search';search.placeholder='Search player ID, username or email';search.setAttribute('aria-label','Search beta applications');
+    const select=node(filters,'select');select.setAttribute('aria-label','Filter beta applications');const all=node(select,'option','All statuses');all.value='';
+    for(const [k,v] of Object.entries(states)){const o=node(select,'option',v);o.value=k}
+    const list=node(view,'div');
+    function draw(){
+        list.replaceChildren();const q=search.value.trim().toLowerCase();
+        const filtered=rows.filter(r=>(!select.value||r.status===select.value)&&(!q||[r.player,r.username,r.email].some(x=>String(x||'').toLowerCase().includes(q))));
+        for(const r of filtered){
+            const article=node(list,'article');article.className='beta298Record';
+            node(article,'h3',`Player #${r.player}${r.username?' · '+r.username:''}`);
+            node(article,'p',r.email);node(article,'p',states[r.status]||r.status);
+            node(article,'small','Registered '+new Date(r.registered_at).toLocaleString()+' · Submitted email (not independently verified)');
+            if(r.device)node(article,'p','Device: '+r.device);
+            if(r.invited_at)node(article,'p','Invitation status recorded '+new Date(r.invited_at).toLocaleString());
+            if(r.installed_at)node(article,'p','Installation status recorded '+new Date(r.installed_at).toLocaleString());
+            if(r.feedback){const d=node(article,'details');node(d,'summary','Latest tester feedback');node(d,'p',r.feedback);}
+            const controls=node(article,'div');controls.className='actions';
+            const state=node(controls,'select');state.setAttribute('aria-label','Status for player '+r.player);
+            for(const [k,v] of Object.entries(states)){const o=node(state,'option',v);o.value=k;o.selected=k===r.status;}
+            action(controls,'Save status',async()=>{if(state.value===r.status)return;await api('beta298/manage',{player:r.player,action:state.value});await show('Beta Testers');});
+            if(['approved','invited','installed'].includes(r.status)){
+                const invite=node(controls,'a','Compose invitation email');
+                const body='Thank you for registering for HOTEM: Arrows closed testing. Please use the Google Play account you registered with.\n\nJoin: https://play.google.com/apps/testing/com.hotem.arrows\n\nOpt in, install and actively test the game, and remain opted in for at least 14 consecutive days. Please report issues in the game or to hotemarrows@gmail.com.\n\nHOTEM: Arrows';
+                invite.href='mailto:'+encodeURIComponent(r.email)+'?subject='+encodeURIComponent('HOTEM: Arrows closed beta invitation')+'&body='+encodeURIComponent(body);invite.className='beta298Export';invite.title='Opens your email client; does not send or change status';
+            }
+            action(controls,'Delete registration',async()=>{if(!await RoyalDialog293.confirm('Delete this tester registration and feedback? Remove their email from the Google Play tester list separately if needed.'))return;await api('beta298/manage',{player:r.player,action:'delete'});await show('Beta Testers');}).className='danger';
+        }
+        if(!filtered.length)node(list,'p','No matching beta applications.');
+    }
+    search.oninput=draw;select.onchange=draw;draw();
 }
