@@ -24,7 +24,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V288 ready'}
+def health(): return {'status':'HOTEM: Arrows V298 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -334,6 +334,7 @@ async def invalid_payload272(request, exc):
     return JSONResponse(status_code=422,content={'detail':'Invalid request data'},headers={'Cache-Control':'no-store'})
 
 import auth291
+import beta298
 
 def ensure_accounts(conn):
     # Serialize schema migration and credential registration across workers.
@@ -681,6 +682,7 @@ def migrate187():
     with psycopg.connect(os.environ['DATABASE_URL'], connect_timeout=10) as conn:
         ensure_accounts(conn)
         auth291.migrate(conn)
+        beta298.migrate(conn)
         security272.migrate(conn)
         social_schema(conn)
         ranked_schema(conn)
@@ -717,6 +719,7 @@ async def hotem_no_cache291(request,call_next):
     return response
 
 auth291.install(app,find_account)
+beta298.install(app,find_account)
 security272.install(app, lookup_player)
 install_payments(app, lookup_player)
 vip268.install(app, lookup_player)
