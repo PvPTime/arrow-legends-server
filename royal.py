@@ -97,7 +97,7 @@ def install(app, lookup, is_blocked):
                 from skins232 import public
                 avatar266 = connection.execute('SELECT picture FROM arrow_avatars WHERE player=%s',(target,)).fetchone()
                 hero_xp278=connection.execute('SELECT xp FROM arrow_xp202 WHERE player=%s AND hero=%s',(target,settings.hero)).fetchone()
-                return dict(hero_xp278=hero_xp278[0] if hero_xp278 else 0,achievements278=[a['name'] for a in stats['objectives'] if a['type']=='Achievement' and a['count']>=a['target']],photo=avatar266[0] if avatar266 else None, skins=public(connection,target),player=str(target), name=name[0] if name else f'Player #{target}', hero=settings.hero,
+                return dict(founding_tester299=bool(connection.execute("SELECT 1 FROM arrow_founding299 WHERE player_id=%s",(target,)).fetchone()),hero_xp278=hero_xp278[0] if hero_xp278 else 0,achievements278=[a['name'] for a in stats['objectives'] if a['type']=='Achievement' and a['count']>=a['target']],photo=avatar266[0] if avatar266 else None, skins=public(connection,target),player=str(target), name=name[0] if name else f'Player #{target}', hero=settings.hero,
                             equipped=settings.equipped, cosmetics=[item for item in catalogue(connection, target, include_owned_defaults=True) if item['id'] in settings.equipped.values()], level=stats['level'], xp=stats['xp'], prestige=stats.get('prestige',False), wins=stats['wins'], rating=rank[0] if rank else 1000)
 
             ensure(connection, player)
@@ -144,7 +144,7 @@ def install(app, lookup, is_blocked):
             gold, gems = connection.execute('SELECT gold,gems FROM arrow_wallet157 WHERE player=%s', (player,)).fetchone()
             for objective in stats['objectives']:
                 objective['claimed'] = objective['id'] in claims
-            return dict(player=str(player), revision=revision, settings=settings.model_dump(),
+            return dict(founding_tester299="founding_tester299" in owned, player=str(player), revision=revision, settings=settings.model_dump(),
                         owned=sorted(owned), cosmetics=cosmetics, music=music,
                         mastery_rewards282=mastery_reward_status282(connection,player,owned),
                         gold=gold, gems=gems, **stats)

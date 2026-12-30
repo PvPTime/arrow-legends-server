@@ -32,6 +32,10 @@ class Application(Token):
 class Feedback(Token):
     feedback: str = Field(min_length=1,max_length=2000)
 
+class Reward299(BaseModel):
+    player: str = Field(pattern=r'^[0-9]{1,19}$')
+    genuine_participation: StrictBool
+
 class Manage(BaseModel):
     player: str = Field(pattern=r'^[0-9]{1,19}$')
     action: Literal['pending','approved','invited','installed','rejected','delete']
@@ -86,7 +90,7 @@ def install(app, find_account):
 
     @app.post('/account/hotem/beta298/status')
     def status(body:Token):
-        with db() as c:return {'registration':own(c,player(c,body))}
+        with db() as c:p=player(c,body);return {'registration':own(c,p),'reward299':bool(c.execute('SELECT 1 FROM arrow_founding299 WHERE player_id=%s',(p,)).fetchone())}
 
     @app.post('/account/hotem/beta298/register')
     def register(body:Application):
@@ -132,10 +136,11 @@ def install(app, find_account):
         response.headers['Cache-Control']='no-store'
         with db() as c:
             require_admin(c,arrow_admin187)
-            rows=c.execute(f"""SELECT {FIELDS},h.username FROM arrow_beta298 b
+            rows=c.execute(f"""SELECT {FIELDS},h.username,f.granted_at FROM arrow_beta298 b
                 LEFT JOIN arrow_hotem_auth291 h ON h.player_id=b.player_id
+                LEFT JOIN arrow_founding299 f ON f.player_id=b.player_id
                 ORDER BY b.consented_at DESC""").fetchall()
-            return {'rows':[dict(serialize(r[:10]),username=r[10]) for r in rows]}
+            return {'rows':[dict(serialize(r[:10]),username=r[10],reward_granted_at=r[11].isoformat() if r[11] else None) for r in rows]}
 
     @app.post('/admin/api/beta298/manage')
     def admin_manage(body:Manage,response:Response,arrow_admin187:str=Cookie(default='')):
@@ -153,6 +158,17 @@ def install(app, find_account):
                 WHERE player_id=%s RETURNING player_id""",(body.action,body.action,body.action,body.action,p)).fetchone()
             if not row:raise HTTPException(404,'Registration no longer exists.')
             return {'ok':True}
+
+    @app.post('/admin/api/beta298/reward299')
+    def grant_reward(body:Reward299,response:Response,arrow_admin187:str=Cookie(default='')):
+        import founding299
+        response.headers['Cache-Control']='no-store'
+        with db() as c:
+            actor=require_admin(c,arrow_admin187)
+            if not body.genuine_participation:raise HTTPException(422,'Confirm genuine participation, not ratings or reviews.')
+            p=int(body.player)
+            if p>9223372036854775807:raise HTTPException(422,'Invalid player ID')
+            return founding299.grant(c,p,actor)
 
     @app.get('/admin/api/beta298/csv')
     def export(arrow_admin187:str=Cookie(default='')):

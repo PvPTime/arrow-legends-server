@@ -63,6 +63,9 @@ MASTERY_EFFECTS282 = (
 )
 MASTERY_ITEMS282 = {f'mastery282_{i}': i for i in range(len(HERO_NAMES281))}
 
+def is_founding_reward299(id):
+    return id == "founding_tester299"
+
 def is_mastery_reward282(id):
     return id in MASTERY_ITEMS282
 
@@ -220,6 +223,8 @@ def card(id, details, now):
         result['asset'] = 'skins/'+id+'.webp'
     if result['hero'] is None:
         result['hero'] = {'inferno_phoenix':0,'dark_anubis':3,'eternal_skin':9}.get(id)
+    if is_founding_reward299(id):
+        result.update(name='Founding Tester',slot='frame',asset='founding299/border.png',rarity='Legendary',founding_reward299=True,available=False,featured=False,free=False,gold=None,gems=None,gold_now=None,gems_now=None)
     if is_mastery_reward282(id):
         hero = MASTERY_ITEMS282[id]
         result.update(name=MASTERY_NAMES282[hero], hero=hero, slot='frame',
@@ -241,7 +246,7 @@ def catalogue(c, player, *, include_owned_defaults=False):
     """, (player,)):
         # Existing owners can still render and save old loadouts through the
         # Royal profile API, but public shop catalogues must not expose defaults.
-        if is_mastery_reward282(id) and not (include_owned_defaults and owned):
+        if (is_mastery_reward282(id) or is_founding_reward299(id)) and not (include_owned_defaults and owned):
             continue
         if is_default_skin281(id, details) and not (include_owned_defaults and owned):
             continue
@@ -284,6 +289,8 @@ def profile_cards275(c, players, viewer=None, public_only=False):
 
 
 def buy(c, player, id, currency, expected=None):
+    if is_founding_reward299(id):
+        raise HTTPException(400, "Founding Tester rewards cannot be purchased")
     if is_mastery_reward282(id):
         raise HTTPException(400, 'Mastery borders are earned at hero level 30 and cannot be purchased')
     if currency not in ('gold', 'gems'):

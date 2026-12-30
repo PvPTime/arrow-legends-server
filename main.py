@@ -24,7 +24,7 @@ rooms={}
 queue={}
 assignments={}
 @app.get('/')
-def health(): return {'status':'HOTEM: Arrows V298 ready'}
+def health(): return {'status':'HOTEM: Arrows V299 ready'}
 async def prepare_rank_round(room, winner=None, replay=False):
     if room.get('timeout'):
         if room['timeout'] is not asyncio.current_task():
@@ -335,6 +335,7 @@ async def invalid_payload272(request, exc):
 
 import auth291
 import beta298
+import founding299
 
 def ensure_accounts(conn):
     # Serialize schema migration and credential registration across workers.
@@ -693,6 +694,7 @@ def migrate187():
         playbilling289.migrate(conn)
         migrate_gold(conn)
         migrate_mastery_rewards282(conn)
+        founding299.migrate(conn)
 
 install_admin(app)
 
