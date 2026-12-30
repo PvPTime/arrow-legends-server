@@ -79,3 +79,5 @@ button.danger { background: #782c36; color: #fff; border-color: #d77c86; }
 .beta298Filters{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.beta298Filters input{flex:1;min-width:180px}
 .beta298Record{overflow-wrap:anywhere}.beta298Record h3{margin:0 0 5px}.beta298Record p{margin:6px 0}.beta298Record .actions{align-items:center;flex-wrap:wrap}
 .beta298Export{display:inline-block;padding:9px 12px;background:#25473d;border:1px solid #b69a60;color:#ffe8b0!important;text-decoration:none;border-radius:7px;font-size:14px}
+.beta299Award{background:#22483f!important;color:#ffe5a0!important;border:1px solid #d7b76a!important}
+.beta299Granted{color:#b9edc3;font-weight:700}

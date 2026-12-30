@@ -880,6 +880,14 @@ async function betaTesters298(request) {
                 const body='Thank you for registering for HOTEM: Arrows closed testing. Please use the Google Play account you registered with.\n\nJoin: https://play.google.com/apps/testing/com.hotem.arrows\n\nOpt in, install and actively test the game, and remain opted in for at least 14 consecutive days. Please report issues in the game or to hotemarrows@gmail.com.\n\nHOTEM: Arrows';
                 invite.href='mailto:'+encodeURIComponent(r.email)+'?subject='+encodeURIComponent('HOTEM: Arrows closed beta invitation')+'&body='+encodeURIComponent(body);invite.className='beta298Export';invite.title='Opens your email client; does not send or change status';
             }
+            if(r.reward_granted_at)node(article,'p','✓ Founding Tester pack awarded '+new Date(r.reward_granted_at).toLocaleString()).className='beta299Granted';
+            else if(['approved','invited','installed'].includes(r.status)){
+                action(controls,'Award Founding Tester pack',async()=>{
+                    if(!await RoyalDialog293.confirm('Award 1,000 Gold, 100 Gems, the permanent Founding Tester border, Beta Tester title and Legendary badge to player #'+r.player+'? Confirm you have verified genuine testing activity, not merely an install, opt-in, rating or review. This is a permanent one-time award.',{title:'Verify genuine testing',accept:'Award reward pack'}))return;
+                    const result=await api('beta298/reward299',{player:r.player,genuine_participation:true});
+                    await show('Beta Testers');statusLine.textContent=result.granted?'Founding Tester reward pack awarded.':'This player already received the reward pack.';
+                }).className='beta299Award';
+            }
             action(controls,'Delete registration',async()=>{if(!await RoyalDialog293.confirm('Delete this tester registration and feedback? Remove their email from the Google Play tester list separately if needed.'))return;await api('beta298/manage',{player:r.player,action:'delete'});await show('Beta Testers');}).className='danger';
         }
         if(!filtered.length)node(list,'p','No matching beta applications.');
