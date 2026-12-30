@@ -51,6 +51,16 @@ class Beta298DB(unittest.TestCase):
                 self.assertEqual(client.get('/admin/api/beta298/csv').content,b'')
                 post('/admin/api/beta298/manage',{'player':p,'action':'approved'})
                 self.assertIn(b'beta298@example.com\r\n',client.get('/admin/api/beta298/csv').content)
+                reward_path='/admin/api/beta298/reward299'
+                post(reward_path,{'player':p,'genuine_participation':False},422)
+                post(reward_path,{'player':p,'genuine_participation':True},409)
+                with psycopg.connect(dsn) as c:
+                    c.execute("UPDATE arrow_guest_accounts SET google_sub=%s WHERE player_id=%s",('beta-reward-tester',p))
+                self.assertTrue(post(reward_path,{'player':p,'genuine_participation':True})['granted'])
+                self.assertFalse(post(reward_path,{'player':p,'genuine_participation':True})['granted'])
+                with psycopg.connect(dsn) as c:
+                    self.assertEqual(c.execute('SELECT gold,gems FROM arrow_wallet157 WHERE player=%s',(p,)).fetchone(),(1000,100))
+                    self.assertTrue(c.execute("SELECT 1 FROM arrow_owned157 WHERE player=%s AND item='founding_tester299'",(p,)).fetchone())
                 post('/admin/api/beta298/manage',{'player':p,'action':'invited'})
                 self.assertEqual(post(prefix+'status',{'token':a})['registration']['status'],'invited')
                 post(prefix+'feedback',{'token':a,'feedback':'Test issue'})
@@ -58,6 +68,8 @@ class Beta298DB(unittest.TestCase):
                 post('/admin/api/beta298/manage',{'player':p,'action':'installed'})
                 post(prefix+'withdraw',{'token':a})
                 self.assertIsNone(post(prefix+'status',{'token':a})['registration'])
+                self.assertTrue(post(prefix+'status',{'token':a})['reward299'])
+                self.assertFalse(post(reward_path,{'player':p,'genuine_participation':True})['granted'])
                 self.assertNotIn(b'beta298@example.com',client.get('/admin/api/beta298/csv').content)
 
 if __name__=='__main__':unittest.main()
