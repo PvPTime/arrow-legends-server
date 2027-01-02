@@ -5,6 +5,8 @@ checks that the route relies on the server-resolved credential and allowlist,
 not on IDs or flags in the browser.
 """
 import hashlib
+from contextlib import nullcontext
+import psycopg
 import os
 import unittest
 from unittest.mock import patch
@@ -32,9 +34,21 @@ class FixtureDB:
         self.credentials={admin.digest(OWNER):6,admin.digest(DEVICE):6,admin.digest(OTHER):7,admin.digest(GUEST):8}
         self.sessions={admin.digest(PORTAL):6,admin.digest(PORTAL_OTHER):7}
         self.diagnostic_reads=0
+        self.presence_reads=0
+        self.presence_exists=True
+        self.presence_failure=False
+        self.presence_count=3
     def __enter__(self): return self
     def __exit__(self,*_): pass
+    def transaction(self): return nullcontext()
     def execute(self,sql,params=()):
+        if "to_regclass('arrow_presence')" in sql:
+            self.presence_reads+=1
+            if self.presence_failure: raise psycopg.OperationalError("fixture failure")
+            return Rows([('arrow_presence' if self.presence_exists else None,)])
+        if "SELECT count(*) FROM arrow_presence" in sql:
+            assert "seen > now() - interval '90 seconds'" in sql
+            return Rows([(self.presence_count,)])
         if 'SELECT a.player_id,a.google_sub FROM' in sql:
             owner,digest,device_digest=params
             assert digest==device_digest and len(digest)==64
@@ -73,6 +87,26 @@ class Owner260(unittest.TestCase):
             self.assertEqual(r.json(),{'admin':True})
             self.assertEqual(r.headers['Cache-Control'],'no-store')
             self.assertNotIn('set-cookie',r.headers)
+    def test_online_count_only_owner_opt_in(self):
+        for token in (OWNER, DEVICE):
+            r=self.status(token, include_online=True)
+            self.assertEqual(r.json(),{'admin':True,'online_players':3})
+            self.assertEqual(r.headers['Cache-Control'],'no-store')
+            self.assertNotIn('set-cookie',r.headers)
+        reads=self.db.presence_reads
+        for token in (OTHER,UNKNOWN,GUEST):
+            self.assertEqual(self.status(token,include_online=True,player_id=6,admin=True).json(),{'admin':False})
+        self.assertEqual(self.db.presence_reads,reads)
+        self.assertEqual(self.status(OWNER).json(),{'admin':True})
+        self.assertEqual(self.db.presence_reads,reads)
+        self.db.presence_count=0
+        self.assertEqual(self.status(OWNER,include_online=True).json()['online_players'],0)
+        self.db.presence_exists=False
+        self.assertEqual(self.status(OWNER,include_online=True).json()['online_players'],0)
+        self.db.presence_failure=True
+        self.assertEqual(self.status(OWNER,include_online=True).json(),{'admin':True,'online_players':None})
+        with patch.dict(os.environ,{'ARROW_ADMIN_GOOGLE_SUBS':'other-google'}):
+            self.assertEqual(self.status(OWNER,include_online=True).json(),{'admin':False})
     def test_forgery_and_non_owner(self):
         for token in (OTHER,UNKNOWN,GUEST):
             self.assertEqual(self.status(token,player_id=6,admin=True).json(),{'admin':False})
