@@ -112,6 +112,7 @@ def clean_media(raw, mime):
 
 class OwnerMenu260(BaseModel):
     token: str = Field(pattern=r"^[0-9a-f]{64}$", min_length=64, max_length=64)
+    include_online: bool = False  # V302 opt-in; legacy clients retain their response.
 
 
 class Login(BaseModel):
@@ -169,9 +170,22 @@ def install(app):
         try:
             with connection() as c:
                 allowed=owner_menu_status260(c, body.token)
+                result = {'admin': allowed}
+                if allowed and body.include_online:
+                    # Same activity window as the existing Social Hub. The PK on
+                    # arrow_presence is player, so devices/tabs cannot double-count.
+                    # A savepoint keeps a presence failure from revoking valid access.
+                    try:
+                        with c.transaction():
+                            exists = c.execute("SELECT to_regclass('arrow_presence')").fetchone()[0]
+                            result['online_players'] = int(c.execute(
+                                "SELECT count(*) FROM arrow_presence WHERE seen > now() - interval '90 seconds'"
+                            ).fetchone()[0]) if exists else 0
+                    except psycopg.Error:
+                        result['online_players'] = None
         except psycopg.Error:
             raise HTTPException(503, 'Account service unavailable') from None
-        return {'admin': allowed}
+        return result
 
     @app.get('/admin')
     def shell():
